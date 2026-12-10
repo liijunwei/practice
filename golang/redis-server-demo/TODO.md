@@ -9,7 +9,7 @@
 - [x] Add graceful server shutdown and listener lifecycle management.
 - [ ] Add connection read/write deadlines and bounded request sizes.
 - [x] Add AOF rewrite/compaction and make the AOF path configurable.
-- [ ] Add the next Redis command set, starting with `DEL`, `EXISTS`, and TTL.
+- [x] Add the next Redis command set, starting with `DEL`, `EXISTS`, and TTL.
 - [ ] Support multiple field-value pairs in `HSET`.
 - [ ] Implement optional `HELLO AUTH` and `HELLO SETNAME` handling.
 - [x] Split command registration from `main.go` when the command set grows.

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,4 +81,56 @@ func TestBGRewriteAOFRequiresPersistence(t *testing.T) {
 	reply := executeTestCommand(s, bulkValues("BGREWRITEAOF"), false)
 
 	assert.Equal(t, value{Typ: "error", Str: "ERR persistence disabled"}, reply)
+}
+
+func TestDelExistsAndTTLCommands(t *testing.T) {
+	s := newServer("", 0)
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, executeTestCommand(s, bulkValues("SET", "key", "value"), false))
+
+	assert.Equal(t, value{Typ: "integer", Num: 2}, executeTestCommand(s, bulkValues("EXISTS", "key", "missing", "key"), false))
+	assert.Equal(t, value{Typ: "integer", Num: -1}, executeTestCommand(s, bulkValues("TTL", "key"), false))
+	assert.Equal(t, value{Typ: "integer", Num: 1}, executeTestCommand(s, bulkValues("EXPIRE", "key", "10"), false))
+
+	ttl := executeTestCommand(s, bulkValues("TTL", "key"), false)
+	assert.Equal(t, "integer", ttl.Typ)
+	assert.GreaterOrEqual(t, ttl.Num, int64(9))
+	assert.LessOrEqual(t, ttl.Num, int64(10))
+
+	assert.Equal(t, value{Typ: "integer", Num: 1}, executeTestCommand(s, bulkValues("DEL", "key", "key"), false))
+	assert.Equal(t, value{Typ: "integer", Num: -2}, executeTestCommand(s, bulkValues("TTL", "key"), false))
+	assert.Equal(t, value{Typ: "integer", Num: 0}, executeTestCommand(s, bulkValues("EXISTS", "key"), false))
+}
+
+func TestExpireInPastDeletesKey(t *testing.T) {
+	s := newServer("", 0)
+	executeTestCommand(s, bulkValues("HSET", "hash", "field", "value"), false)
+
+	assert.Equal(t, value{Typ: "integer", Num: 1}, executeTestCommand(s, bulkValues("EXPIRE", "hash", "-1"), false))
+	assert.Equal(t, value{Typ: "integer", Num: -2}, executeTestCommand(s, bulkValues("TTL", "hash"), false))
+	assert.Equal(t, value{Typ: "integer", Num: 0}, executeTestCommand(s, bulkValues("EXISTS", "hash"), false))
+}
+
+func TestPExpireAtSupportsAbsoluteExpiry(t *testing.T) {
+	s := newServer("", 0)
+	executeTestCommand(s, bulkValues("SET", "key", "value"), false)
+	future := time.Now().Add(10 * time.Second).UnixMilli()
+
+	assert.Equal(t, value{Typ: "integer", Num: 1}, executeTestCommand(s, bulkValues(
+		"PEXPIREAT",
+		"key",
+		strconv.FormatInt(future, 10),
+	), false))
+	ttl := executeTestCommand(s, bulkValues("TTL", "key"), false)
+	assert.GreaterOrEqual(t, ttl.Num, int64(9))
+}
+
+func TestExpirationTimeRejectsOverflow(t *testing.T) {
+	_, ok := expirationTime(time.Now(), int64(^uint64(0)>>1))
+	assert.False(t, ok)
+}
+
+func TestTTLSecondsRoundsLikeRedis(t *testing.T) {
+	assert.Equal(t, int64(1), ttlSeconds(1490*time.Millisecond))
+	assert.Equal(t, int64(60), ttlSeconds(60*time.Second-1))
+	assert.Equal(t, int64(0), ttlSeconds(400*time.Millisecond))
 }

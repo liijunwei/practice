@@ -218,7 +218,9 @@ func validateReplayRequest(request value) (string, error) {
 	}
 
 	command := strings.ToUpper(request.Array[0].Bulk)
-	if command != "SET" && command != "HSET" {
+	switch command {
+	case "SET", "HSET", "DEL", "PEXPIREAT":
+	default:
 		return "", fmt.Errorf("unsupported command %q in AOF", command)
 	}
 	return command, nil

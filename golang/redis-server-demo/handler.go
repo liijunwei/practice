@@ -1,9 +1,11 @@
 package main
 
 import (
+	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const defaultProtocolVersion = 2
@@ -31,6 +33,11 @@ var commandHandlers = map[string]commandHandler{
 	"PING":         handlePing,
 	"SET":          handleSet,
 	"GET":          handleGet,
+	"DEL":          handleDel,
+	"EXISTS":       handleExists,
+	"EXPIRE":       handleExpire,
+	"PEXPIREAT":    handlePExpireAt,
+	"TTL":          handleTTL,
 	"HSET":         handleHSet,
 	"HGET":         handleHGet,
 	"HGETALL":      handleHGetAll,
@@ -120,6 +127,113 @@ func handleGet(s *server, _ *connectionState, ctx commandContext) value {
 	return value{Typ: "bulk", Bulk: storedValue}
 }
 
+func handleDel(s *server, _ *connectionState, ctx commandContext) value {
+	if len(ctx.args) < 2 || !hasBulkArguments(ctx.args, len(ctx.args)) {
+		return value{Typ: "error", Str: "ERR wrong number of arguments for 'del' command"}
+	}
+	keys := bulkStrings(ctx.args[1:])
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	now := time.Now()
+	if ctx.persist && s.store.exists(keys, now) > 0 {
+		if err := s.persist(ctx.args, ctx.persist); err != nil {
+			return value{Typ: "error", Str: "ERR persistence failed"}
+		}
+	}
+	return value{Typ: "integer", Num: s.store.del(keys)}
+}
+
+func handleExists(s *server, _ *connectionState, ctx commandContext) value {
+	if len(ctx.args) < 2 || !hasBulkArguments(ctx.args, len(ctx.args)) {
+		return value{Typ: "error", Str: "ERR wrong number of arguments for 'exists' command"}
+	}
+	return value{Typ: "integer", Num: s.store.exists(bulkStrings(ctx.args[1:]), time.Now())}
+}
+
+func handleTTL(s *server, _ *connectionState, ctx commandContext) value {
+	if !hasBulkArguments(ctx.args, 2) {
+		return value{Typ: "error", Str: "ERR wrong number of arguments for 'ttl' command"}
+	}
+
+	now := time.Now()
+	exists, expiresAt := s.store.ttl(ctx.args[1].Bulk, now)
+	if !exists {
+		return value{Typ: "integer", Num: -2}
+	}
+	if expiresAt.IsZero() {
+		return value{Typ: "integer", Num: -1}
+	}
+	return value{Typ: "integer", Num: ttlSeconds(expiresAt.Sub(now))}
+}
+
+func handleExpire(s *server, _ *connectionState, ctx commandContext) value {
+	if !hasBulkArguments(ctx.args, 3) {
+		return value{Typ: "error", Str: "ERR wrong number of arguments for 'expire' command"}
+	}
+	seconds, err := strconv.ParseInt(ctx.args[2].Bulk, 10, 64)
+	if err != nil {
+		return value{Typ: "error", Str: "ERR invalid expire time"}
+	}
+	now := time.Now()
+	expiresAt, ok := expirationTime(now, seconds)
+	if !ok {
+		return value{Typ: "error", Str: "ERR invalid expire time"}
+	}
+	persist := bulkCommand("PEXPIREAT", ctx.args[1].Bulk, strconv.FormatInt(expiresAt.UnixMilli(), 10))
+	return setKeyExpiration(s, ctx, ctx.args[1].Bulk, expiresAt, persist.Array)
+}
+
+func handlePExpireAt(s *server, _ *connectionState, ctx commandContext) value {
+	if !hasBulkArguments(ctx.args, 3) {
+		return value{Typ: "error", Str: "ERR wrong number of arguments for 'pexpireat' command"}
+	}
+	milliseconds, err := strconv.ParseInt(ctx.args[2].Bulk, 10, 64)
+	if err != nil {
+		return value{Typ: "error", Str: "ERR invalid expire time"}
+	}
+	expiresAt := time.UnixMilli(milliseconds)
+	return setKeyExpiration(s, ctx, ctx.args[1].Bulk, expiresAt, ctx.args)
+}
+
+func setKeyExpiration(s *server, ctx commandContext, key string, expiresAt time.Time, persistCommand []value) value {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	now := time.Now()
+	exists, _ := s.store.ttl(key, now)
+	if !exists {
+		return value{Typ: "integer"}
+	}
+	if ctx.persist {
+		if err := s.persist(persistCommand, true); err != nil {
+			return value{Typ: "error", Str: "ERR persistence failed"}
+		}
+	}
+	s.store.expireAt(key, expiresAt, now)
+	return value{Typ: "integer", Num: 1}
+}
+
+func expirationTime(now time.Time, seconds int64) (time.Time, bool) {
+	if seconds <= 0 {
+		return now, true
+	}
+	if seconds > math.MaxInt64/int64(time.Second) {
+		return time.Time{}, false
+	}
+	return now.Add(time.Duration(seconds) * time.Second), true
+}
+
+func ttlSeconds(remaining time.Duration) int64 {
+	if remaining <= 0 {
+		return 0
+	}
+	seconds := remaining / time.Second
+	if remaining%time.Second >= 500*time.Millisecond {
+		seconds++
+	}
+	return int64(seconds)
+}
+
 func handleHSet(s *server, _ *connectionState, ctx commandContext) value {
 	args := ctx.args
 	if !hasBulkArguments(args, 4) {
@@ -183,7 +297,7 @@ func handleBGRewriteAOF(s *server, _ *connectionState, ctx commandContext) value
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.aof.rewrite(buildAOFCommands(s.store.snapshot())); err != nil {
+	if err := s.aof.rewrite(buildAOFCommands(s.store.snapshot(time.Now()))); err != nil {
 		return value{Typ: "error", Str: "ERR AOF rewrite failed"}
 	}
 	return value{Typ: "string", Str: "OK"}
@@ -216,6 +330,18 @@ func buildAOFCommands(snapshot storeSnapshot) []value {
 			commands = append(commands, bulkCommand("HSET", hash, field, snapshot.hashes[hash][field]))
 		}
 	}
+	expirationKeys := make([]string, 0, len(snapshot.expirations))
+	for key := range snapshot.expirations {
+		expirationKeys = append(expirationKeys, key)
+	}
+	sort.Strings(expirationKeys)
+	for _, key := range expirationKeys {
+		commands = append(commands, bulkCommand(
+			"PEXPIREAT",
+			key,
+			strconv.FormatInt(snapshot.expirations[key].UnixMilli(), 10),
+		))
+	}
 	return commands
 }
 
@@ -225,6 +351,14 @@ func bulkCommand(args ...string) value {
 		items = append(items, value{Typ: "bulk", Bulk: arg})
 	}
 	return value{Typ: "array", Array: items}
+}
+
+func bulkStrings(values []value) []string {
+	items := make([]string, 0, len(values))
+	for _, item := range values {
+		items = append(items, item.Bulk)
+	}
+	return items
 }
 
 func handleHello(_ *server, connection *connectionState, ctx commandContext) value {

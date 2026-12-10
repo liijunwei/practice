@@ -104,6 +104,14 @@ func TestValidateReplayRequest(t *testing.T) {
 	_, err = validateReplayRequest(value{Typ: "array", Array: bulkValues("GET", "key")})
 	require.Error(t, err)
 
+	command, err = validateReplayRequest(value{Typ: "array", Array: bulkValues("DEL", "key")})
+	require.NoError(t, err)
+	assert.Equal(t, "DEL", command)
+
+	command, err = validateReplayRequest(value{Typ: "array", Array: bulkValues("PEXPIREAT", "key", "1700000000000")})
+	require.NoError(t, err)
+	assert.Equal(t, "PEXPIREAT", command)
+
 	_, err = validateReplayRequest(value{Typ: "array"})
 	require.Error(t, err)
 }
@@ -120,6 +128,7 @@ func TestAOFRewriteCompactsAndSupportsLaterWrites(t *testing.T) {
 		executeTestCommand(s, bulkValues("HSET", "users", "name", strconv.Itoa(i)), true)
 	}
 	executeTestCommand(s, bulkValues("HSET", "users", "role", "admin"), true)
+	executeTestCommand(s, bulkValues("EXPIRE", "users", "30"), true)
 
 	before, err := os.Stat(path)
 	require.NoError(t, err)
@@ -141,8 +150,34 @@ func TestAOFRewriteCompactsAndSupportsLaterWrites(t *testing.T) {
 	assert.Equal(t, value{Typ: "bulk", Bulk: "19"}, executeTestCommand(restored, bulkValues("HGET", "users", "name"), false))
 	assert.Equal(t, value{Typ: "bulk", Bulk: "admin"}, executeTestCommand(restored, bulkValues("HGET", "users", "role"), false))
 	assert.Equal(t, value{Typ: "bulk", Bulk: "rewrite"}, executeTestCommand(restored, bulkValues("GET", "after"), false))
+	restoredTTL := executeTestCommand(restored, bulkValues("TTL", "users"), false)
+	assert.GreaterOrEqual(t, restoredTTL.Num, int64(29))
 
 	tempFiles, err := filepath.Glob(filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".rewrite-*"))
 	require.NoError(t, err)
 	assert.Empty(t, tempFiles)
+}
+
+func TestAOFPersistsDeletesAndExpirations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database.aof")
+	aof, err := newAOF(path)
+	require.NoError(t, err)
+
+	s := newServer("", 0)
+	s.aof = aof
+	executeTestCommand(s, bulkValues("SET", "expiring", "value"), true)
+	executeTestCommand(s, bulkValues("EXPIRE", "expiring", "30"), true)
+	executeTestCommand(s, bulkValues("SET", "deleted", "value"), true)
+	executeTestCommand(s, bulkValues("DEL", "deleted"), true)
+	require.NoError(t, aof.close())
+
+	replayed, err := newAOF(path)
+	require.NoError(t, err)
+	defer replayed.close()
+	restored := newServer("", 0)
+	require.NoError(t, replayed.read(restored.applyRequest))
+
+	ttl := executeTestCommand(restored, bulkValues("TTL", "expiring"), false)
+	assert.GreaterOrEqual(t, ttl.Num, int64(29))
+	assert.Equal(t, value{Typ: "integer", Num: 0}, executeTestCommand(restored, bulkValues("EXISTS", "deleted"), false))
 }

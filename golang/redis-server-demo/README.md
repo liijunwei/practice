@@ -4,15 +4,18 @@ A small Redis-compatible server built while following
 https://www.build-redis-from-scratch.dev/en/introduction.
 
 It currently supports `PING [message]`, `SET key value`, `GET key`,
-`HSET hash field value`, `HGET hash field`, `HGETALL hash`, and
-`BGREWRITEAOF`. Successful writes are stored in `database.aof` and replayed
-when the server starts again.
+`DEL key [key ...]`, `EXISTS key [key ...]`, `EXPIRE key seconds`,
+`PEXPIREAT key milliseconds`, `TTL key`, `HSET hash field value`,
+`HGET hash field`, `HGETALL hash`, and `BGREWRITEAOF`. Successful writes are
+stored in `database.aof` and replayed when the server starts again.
 
 ```sh
 make run
 redis-cli -p 6378 PING
 redis-cli -p 6378 SET admin ahmed
 redis-cli -p 6378 GET admin
+redis-cli -p 6378 EXPIRE admin 60
+redis-cli -p 6378 TTL admin
 redis-cli -p 6378 HSET users u1 Ahmed
 redis-cli -p 6378 HGETALL users
 redis-cli -p 6378 BGREWRITEAOF
@@ -31,7 +34,8 @@ go run . -aof ""
 ```
 
 `BGREWRITEAOF` synchronously rewrites the file as the minimum set of
-`SET`/`HSET` commands needed to reconstruct the current data.
+`SET`/`HSET`/`PEXPIREAT` commands needed to reconstruct the current data,
+including absolute expirations.
 
 ### Redis serialization protocol (RESP)
 

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -89,11 +90,55 @@ func TestStoreSnapshotIsIndependent(t *testing.T) {
 	_, err := s.hset("hash", "field", "value")
 	assert.NoError(t, err)
 
-	snapshot := s.snapshot()
+	snapshot := s.snapshot(time.Now())
 	s.set("string", "changed")
 	_, err = s.hset("hash", "field", "changed")
 	assert.NoError(t, err)
 
 	assert.Equal(t, "value", snapshot.stringValues["string"])
 	assert.Equal(t, "value", snapshot.hashes["hash"]["field"])
+}
+
+func TestStoreExpirySemantics(t *testing.T) {
+	now := time.Now()
+	s := newStore()
+	s.set("key", "value")
+	assert.True(t, s.expireAt("key", now.Add(10*time.Second), now))
+
+	exists, expiresAt := s.ttl("key", now)
+	assert.True(t, exists)
+	assert.Equal(t, now.Add(10*time.Second), expiresAt)
+
+	s.set("key", "replacement")
+	exists, expiresAt = s.ttl("key", now)
+	assert.True(t, exists)
+	assert.True(t, expiresAt.IsZero())
+
+	_, err := s.hset("hash", "field", "value")
+	assert.NoError(t, err)
+	assert.True(t, s.expireAt("hash", now.Add(10*time.Second), now))
+	_, err = s.hset("hash", "field", "changed")
+	assert.NoError(t, err)
+	exists, expiresAt = s.ttl("hash", now)
+	assert.True(t, exists)
+	assert.Equal(t, now.Add(10*time.Second), expiresAt)
+
+	assert.True(t, s.expireAt("hash", now, now))
+	exists, _ = s.ttl("hash", now)
+	assert.False(t, exists)
+}
+
+func TestStoreSnapshotIncludesFutureExpiryAndSkipsExpired(t *testing.T) {
+	now := time.Now()
+	s := newStore()
+	s.set("live", "value")
+	s.set("expired", "value")
+	assert.True(t, s.expireAt("live", now.Add(time.Minute), now))
+	assert.True(t, s.expireAt("expired", now.Add(-time.Second), now))
+
+	snapshot := s.snapshot(now)
+
+	assert.Equal(t, "value", snapshot.stringValues["live"])
+	assert.Equal(t, now.Add(time.Minute), snapshot.expirations["live"])
+	assert.NotContains(t, snapshot.stringValues, "expired")
 }
