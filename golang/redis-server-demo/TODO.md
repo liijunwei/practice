@@ -12,4 +12,4 @@
 - [ ] Add the next Redis command set, starting with `DEL`, `EXISTS`, and TTL.
 - [ ] Support multiple field-value pairs in `HSET`.
 - [ ] Implement optional `HELLO AUTH` and `HELLO SETNAME` handling.
-- [ ] Split command registration from `main.go` when the command set grows.
+- [x] Split command registration from `main.go` when the command set grows.
