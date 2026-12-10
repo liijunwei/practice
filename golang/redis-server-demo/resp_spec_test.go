@@ -66,13 +66,13 @@ func TestRESPSpecRoundTrip(t *testing.T) {
 	}
 
 	for _, input := range values {
-		encoded, err := input.marshal()
+		encoded, err := marshalValue(input)
 		require.NoError(t, err, input.Typ)
 
 		decoded, err := newResp(strings.NewReader(string(encoded))).read()
 		require.NoError(t, err, input.Typ)
 
-		reencoded, err := decoded.marshal()
+		reencoded, err := marshalValue(decoded)
 		require.NoError(t, err, input.Typ)
 		assert.Equal(t, string(encoded), string(reencoded), input.Typ)
 	}
@@ -110,7 +110,7 @@ func TestRESPSpecExamples(t *testing.T) {
 		t.Run(tt.wire, func(t *testing.T) {
 			decoded, err := newResp(strings.NewReader(tt.wire)).read()
 			require.NoError(t, err)
-			encoded, err := decoded.marshal()
+			encoded, err := marshalValue(decoded)
 			require.NoError(t, err)
 			canonical := tt.canonical
 			if canonical == "" {
@@ -128,7 +128,7 @@ func TestRESPAttributesAttachToFollowingValue(t *testing.T) {
 	require.Len(t, decoded.Array, 2)
 	assert.Len(t, decoded.Array[1].Attributes, 2)
 
-	encoded, err := decoded.marshal()
+	encoded, err := marshalValue(decoded)
 	require.NoError(t, err)
 	assert.Equal(t, wire, string(encoded))
 }

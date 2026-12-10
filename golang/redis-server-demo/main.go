@@ -85,7 +85,6 @@ func (s *server) acceptLoop(listener net.Listener) error {
 
 func (s *server) handleConnection(conn net.Conn) error {
 	resp := newResp(conn)
-	writer := newRespWriter(conn)
 	// Reuse this state for the lifetime of the TCP connection.
 	connection := newConnectionState()
 
@@ -101,14 +100,14 @@ func (s *server) handleConnection(conn net.Conn) error {
 		}
 
 		if len(request.Array) == 0 {
-			if err := writer.write(value{Typ: "error", Str: "ERR empty command"}); err != nil {
+			if err := writeRESP(conn, value{Typ: "error", Str: "ERR empty command"}); err != nil {
 				return err
 			}
 			continue
 		}
 
 		reply := s.executeCommand(request.Array, true, connection)
-		if err := writer.write(adaptReply(reply, connection.protocolVersion)); err != nil {
+		if err := writeRESP(conn, adaptReply(reply, connection.protocolVersion)); err != nil {
 			return err
 		}
 	}

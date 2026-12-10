@@ -48,25 +48,17 @@ type resp struct {
 	reader *bufio.Reader
 }
 
-type respWriter struct {
-	writer io.Writer
-}
-
 func newResp(reader io.Reader) *resp {
 	return &resp{reader: bufio.NewReader(reader)}
 }
 
-func newRespWriter(writer io.Writer) *respWriter {
-	return &respWriter{writer: writer}
-}
-
-func (w *respWriter) write(v value) error {
-	data, err := v.marshal()
+func writeRESP(writer io.Writer, v value) error {
+	data, err := marshalValue(v)
 	if err != nil {
 		return err
 	}
 
-	n, err := w.writer.Write(data)
+	n, err := writer.Write(data)
 	if err != nil {
 		return err
 	}
@@ -668,24 +660,24 @@ func validBigNumber(data string) bool {
 	return validSignedDigits(data)
 }
 
-func (v value) marshal() ([]byte, error) {
+func marshalValue(v value) ([]byte, error) {
 	var data []byte
 	if len(v.Attributes) > 0 {
-		attributes, err := v.marshalMap(TYPE_ATTRIBUTE, v.Attributes, false)
+		attributes, err := marshalMapValue(TYPE_ATTRIBUTE, v.Attributes, false)
 		if err != nil {
 			return nil, err
 		}
 		data = append(data, attributes...)
 	}
 
-	core, err := v.marshalCore()
+	core, err := marshalValueCore(v)
 	if err != nil {
 		return nil, err
 	}
 	return append(data, core...), nil
 }
 
-func (v value) marshalCore() ([]byte, error) {
+func marshalValueCore(v value) ([]byte, error) {
 	switch v.Typ {
 	case "string":
 		return marshalLine(TYPE_STRING, v.Str)
@@ -694,9 +686,9 @@ func (v value) marshalCore() ([]byte, error) {
 	case "integer":
 		return []byte(fmt.Sprintf(":%d\r\n", v.Num)), nil
 	case "bulk":
-		return v.marshalString(TYPE_BULK, v.Bulk, v.Streamed)
+		return marshalStringValue(TYPE_BULK, v.Bulk, v.Streamed)
 	case "array":
-		return v.marshalAggregate(TYPE_ARRAY)
+		return marshalAggregateValue(v, TYPE_ARRAY)
 	case "null":
 		return marshalNull(v.NullKind)
 	case "boolean":
@@ -715,7 +707,7 @@ func (v value) marshalCore() ([]byte, error) {
 		if v.Streamed {
 			return nil, fmt.Errorf("streamed bulk errors are not supported")
 		}
-		return v.marshalString(TYPE_BULK_ERROR, v.Bulk, false)
+		return marshalStringValue(TYPE_BULK_ERROR, v.Bulk, false)
 	case "verbatim":
 		if v.Streamed {
 			return nil, fmt.Errorf("streamed verbatim strings are not supported")
@@ -723,22 +715,22 @@ func (v value) marshalCore() ([]byte, error) {
 		if len(v.Str) != 3 {
 			return nil, fmt.Errorf("verbatim encoding must be exactly three bytes")
 		}
-		return v.marshalString(TYPE_VERBATIM, v.Str+":"+v.Bulk, false)
+		return marshalStringValue(TYPE_VERBATIM, v.Str+":"+v.Bulk, false)
 	case "map":
-		return v.marshalAggregate(TYPE_MAP)
+		return marshalAggregateValue(v, TYPE_MAP)
 	case "set":
-		return v.marshalAggregate(TYPE_SET)
+		return marshalAggregateValue(v, TYPE_SET)
 	case "push":
 		if v.Streamed {
 			return nil, fmt.Errorf("streamed pushes are not supported")
 		}
-		return v.marshalAggregate(TYPE_PUSH)
+		return marshalAggregateValue(v, TYPE_PUSH)
 	default:
 		return nil, fmt.Errorf("unknown RESP value type %q", v.Typ)
 	}
 }
 
-func (v value) marshalString(typ byte, data string, streamed bool) ([]byte, error) {
+func marshalStringValue(typ byte, data string, streamed bool) ([]byte, error) {
 	if !streamed {
 		encoded := []byte{typ}
 		encoded = strconv.AppendInt(encoded, int64(len(data)), 10)
@@ -761,12 +753,12 @@ func (v value) marshalString(typ byte, data string, streamed bool) ([]byte, erro
 	return append(encoded, TYPE_CHUNK, '0', '\r', '\n'), nil
 }
 
-func (v value) marshalAggregate(typ byte) ([]byte, error) {
+func marshalAggregateValue(v value, typ byte) ([]byte, error) {
 	if typ == TYPE_MAP {
 		if len(v.Array)%2 != 0 {
 			return nil, fmt.Errorf("map has an odd number of elements")
 		}
-		return v.marshalMap(typ, v.Array, v.Streamed)
+		return marshalMapValue(typ, v.Array, v.Streamed)
 	}
 
 	count := len(v.Array)
@@ -781,7 +773,7 @@ func (v value) marshalAggregate(typ byte) ([]byte, error) {
 		encoded = append(encoded, '\r', '\n')
 	}
 	for _, item := range v.Array {
-		child, err := item.marshal()
+		child, err := marshalValue(item)
 		if err != nil {
 			return nil, err
 		}
@@ -793,7 +785,7 @@ func (v value) marshalAggregate(typ byte) ([]byte, error) {
 	return encoded, nil
 }
 
-func (v value) marshalMap(typ byte, items []value, streamed bool) ([]byte, error) {
+func marshalMapValue(typ byte, items []value, streamed bool) ([]byte, error) {
 	if len(items)%2 != 0 {
 		return nil, fmt.Errorf("map has an odd number of elements")
 	}
@@ -805,7 +797,7 @@ func (v value) marshalMap(typ byte, items []value, streamed bool) ([]byte, error
 		encoded = append(encoded, '\r', '\n')
 	}
 	for _, item := range items {
-		child, err := item.marshal()
+		child, err := marshalValue(item)
 		if err != nil {
 			return nil, err
 		}
