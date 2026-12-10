@@ -1,86 +1,139 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"os"
+	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 func main() {
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
+func run(ctx context.Context) (err error) {
 	aof, err := newAOF("database.aof")
 	if err != nil {
 		return err
 	}
-	defer aof.close()
+	defer func() {
+		if closeErr := aof.close(); err == nil {
+			err = closeErr
+		}
+	}()
 
 	s := newServer("localhost", 6378)
 	if err := aof.read(s.applyRequest); err != nil {
 		return err
 	}
 	s.aof = aof
-	return s.run()
+	return s.run(ctx)
 }
 
 type server struct {
-	ip      string
-	port    int
-	quit    chan struct{}
-	store   *store
-	aof     *aof
-	writeMu sync.Mutex
+	ip          string
+	port        int
+	store       *store
+	aof         *aof
+	writeMu     sync.Mutex
+	connections sync.Map
+	connWG      sync.WaitGroup
 }
 
 func newServer(ip string, port int) *server {
 	return &server{
 		ip:    ip,
 		port:  port,
-		quit:  make(chan struct{}),
 		store: newStore(),
 	}
 }
 
-func (s *server) run() error {
-	addr := fmt.Sprintf("%s:%d", s.ip, s.port)
-	listener, err := net.Listen("tcp", addr)
+func (s *server) run(ctx context.Context) error {
+	addr := listenAddress(s.ip, s.port)
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
+	defer listener.Close()
 
-	go s.acceptLoop(listener)
 	fmt.Println("redis server started", addr)
-
-	<-s.quit
-
-	return nil
+	return s.serve(ctx, listener)
 }
 
-func (s *server) acceptLoop(listener net.Listener) error {
+func listenAddress(ip string, port int) string {
+	return net.JoinHostPort(ip, strconv.Itoa(port))
+}
+
+func (s *server) serve(ctx context.Context, listener net.Listener) error {
+	acceptDone := make(chan error, 1)
+	go func() {
+		acceptDone <- s.acceptLoop(ctx, listener)
+	}()
+
+	var err error
+	select {
+	case <-ctx.Done():
+		_ = listener.Close()
+		<-acceptDone
+	case err = <-acceptDone:
+	}
+
+	s.closeConnections()
+	s.connWG.Wait()
+	return err
+}
+
+func (s *server) acceptLoop(ctx context.Context, listener net.Listener) error {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			fmt.Println("falied to accept request", err.Error())
-			continue
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return fmt.Errorf("accept connection: %w", err)
 		}
 
 		fmt.Println("new connection to server", conn.RemoteAddr().String())
+		s.connections.Store(conn, struct{}{})
+		s.connWG.Add(1)
 
 		go func(conn net.Conn) {
+			defer s.connWG.Done()
+			defer s.connections.Delete(conn)
 			defer conn.Close()
 
-			if err := s.handleConnection(conn); err != nil {
-				fmt.Println("falied to handle connection", err.Error())
+			stopClose := context.AfterFunc(ctx, func() {
+				_ = conn.Close()
+			})
+			defer stopClose()
+
+			if err := s.handleConnection(conn); err != nil &&
+				ctx.Err() == nil &&
+				!errors.Is(err, net.ErrClosed) {
+				fmt.Println("failed to handle connection", err.Error())
 			}
 		}(conn)
 	}
+}
+
+func (s *server) closeConnections() {
+	s.connections.Range(func(conn, _ any) bool {
+		_ = conn.(net.Conn).Close()
+		return true
+	})
 }
 
 func (s *server) handleConnection(conn net.Conn) error {
@@ -91,11 +144,9 @@ func (s *server) handleConnection(conn net.Conn) error {
 	for {
 		request, err := resp.readRequest()
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			}
-
-			fmt.Println("failed to read message", conn.RemoteAddr(), err)
 			return err
 		}
 

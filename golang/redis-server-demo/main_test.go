@@ -2,10 +2,12 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -149,6 +151,42 @@ func TestRESP3HandshakeAndNullReply(t *testing.T) {
 
 	require.NoError(t, clientConn.Close())
 	require.NoError(t, <-handleDone)
+}
+
+func TestListenAddress(t *testing.T) {
+	assert.Equal(t, "localhost:6378", listenAddress("localhost", 6378))
+	assert.Equal(t, "[::1]:6378", listenAddress("::1", 6378))
+}
+
+func TestServerStopsOnContextCancellation(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	s := newServer("", 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- s.serve(ctx, listener)
+	}()
+
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+
+	require.NoError(t, writeRESPCommand(conn, "PING"))
+	reply, err := bufio.NewReader(conn).ReadString('\n')
+	require.NoError(t, err)
+	assert.Equal(t, "+PONG\r\n", reply)
+
+	cancel()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not stop after context cancellation")
+	}
 }
 
 func bulkValues(args ...string) []value {
