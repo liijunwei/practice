@@ -118,6 +118,147 @@ func (r *resp) read() (value, error) {
 	}
 }
 
+func (r *resp) readRequest() (value, error) {
+	for {
+		first, err := r.reader.Peek(1)
+		if err != nil {
+			return value{}, err
+		}
+		if first[0] == TYPE_ARRAY {
+			return r.read()
+		}
+
+		line, _, err := r.readLine()
+		if err != nil {
+			return value{}, err
+		}
+		args, err := splitInlineCommand(string(line))
+		if err != nil {
+			return value{}, err
+		}
+		if len(args) == 0 {
+			continue
+		}
+
+		items := make([]value, 0, len(args))
+		for _, arg := range args {
+			items = append(items, value{Typ: "bulk", Bulk: arg})
+		}
+		return value{Typ: "array", Array: items}, nil
+	}
+}
+
+func splitInlineCommand(line string) ([]string, error) {
+	var args []string
+	var current strings.Builder
+	var quote byte
+	started := false
+
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if quote != 0 {
+			if ch == '\\' {
+				value, next, err := readInlineEscape(line, i)
+				if err != nil {
+					return nil, err
+				}
+				current.WriteByte(value)
+				i = next
+				continue
+			}
+			if ch == quote {
+				quote = 0
+				continue
+			}
+			current.WriteByte(ch)
+			continue
+		}
+
+		switch ch {
+		case ' ', '\t':
+			if started {
+				args = append(args, current.String())
+				current.Reset()
+				started = false
+			}
+		case '\\':
+			value, next, err := readInlineEscape(line, i)
+			if err != nil {
+				return nil, err
+			}
+			current.WriteByte(value)
+			started = true
+			i = next
+		case '"', '\'':
+			if !started {
+				quote = ch
+				started = true
+			} else {
+				current.WriteByte(ch)
+			}
+		default:
+			current.WriteByte(ch)
+			started = true
+		}
+	}
+
+	if quote != 0 {
+		return nil, fmt.Errorf("protocol error: unterminated quote in inline command")
+	}
+	if started {
+		args = append(args, current.String())
+	}
+	return args, nil
+}
+
+func readInlineEscape(line string, index int) (byte, int, error) {
+	if index+1 >= len(line) {
+		return 0, index, fmt.Errorf("protocol error: unfinished inline escape")
+	}
+
+	next := index + 1
+	switch line[next] {
+	case 'n':
+		return '\n', next, nil
+	case 'r':
+		return '\r', next, nil
+	case 't':
+		return '\t', next, nil
+	case 'b':
+		return '\b', next, nil
+	case 'a':
+		return '\a', next, nil
+	case 'x':
+		if next+2 >= len(line) {
+			return 0, index, fmt.Errorf("protocol error: unfinished hexadecimal escape")
+		}
+		high, ok := hexValue(line[next+1])
+		if !ok {
+			return 0, index, fmt.Errorf("protocol error: invalid hexadecimal escape")
+		}
+		low, ok := hexValue(line[next+2])
+		if !ok {
+			return 0, index, fmt.Errorf("protocol error: invalid hexadecimal escape")
+		}
+		return high<<4 | low, next + 2, nil
+	default:
+		return line[next], next, nil
+	}
+}
+
+func hexValue(ch byte) (byte, bool) {
+	switch {
+	case ch >= '0' && ch <= '9':
+		return ch - '0', true
+	case ch >= 'a' && ch <= 'f':
+		return ch - 'a' + 10, true
+	case ch >= 'A' && ch <= 'F':
+		return ch - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
 func (r *resp) readSimple(typ string) (value, error) {
 	line, _, err := r.readLine()
 	if err != nil {

@@ -47,6 +47,57 @@ func TestHandleHashCommands(t *testing.T) {
 	assert.Contains(t, all.Array, value{Typ: "bulk", Bulk: "Ahmed"})
 }
 
+func TestHandleInlineCommand(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer clientConn.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- newServer("", 0).handleConnection(serverConn)
+	}()
+
+	_, err := clientConn.Write([]byte("PING\r\n"))
+	require.NoError(t, err)
+	reply, err := bufio.NewReader(clientConn).ReadString('\n')
+	require.NoError(t, err)
+	assert.Equal(t, "+PONG\r\n", reply)
+
+	require.NoError(t, clientConn.Close())
+	require.NoError(t, <-done)
+}
+
+func TestHandlePipelinedCommands(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer clientConn.Close()
+
+	handleDone := make(chan error, 1)
+	go func() {
+		handleDone <- newServer("", 0).handleConnection(serverConn)
+	}()
+
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := clientConn.Write([]byte(
+			"*1\r\n$4\r\nPING\r\n" +
+				"*2\r\n$3\r\nGET\r\n$7\r\nmissing\r\n",
+		))
+		writeDone <- err
+	}()
+
+	reader := bufio.NewReader(clientConn)
+	first, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	assert.Equal(t, "+PONG\r\n", first)
+
+	second, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	assert.Equal(t, "$-1\r\n", second)
+
+	require.NoError(t, <-writeDone)
+	require.NoError(t, clientConn.Close())
+	require.NoError(t, <-handleDone)
+}
+
 func bulkValues(args ...string) []value {
 	values := make([]value, 0, len(args))
 	for _, arg := range args {

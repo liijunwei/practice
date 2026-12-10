@@ -133,6 +133,37 @@ func TestRESPAttributesAttachToFollowingValue(t *testing.T) {
 	assert.Equal(t, wire, string(encoded))
 }
 
+func TestRESPInlineCommands(t *testing.T) {
+	r := newResp(strings.NewReader("SET \"hello world\" 'a b'\\x21\r\n"))
+
+	request, err := r.readRequest()
+	require.NoError(t, err)
+	assert.Equal(t, []value{
+		{Typ: "bulk", Bulk: "SET"},
+		{Typ: "bulk", Bulk: "hello world"},
+		{Typ: "bulk", Bulk: "a b!"},
+	}, request.Array)
+}
+
+func TestRESPInlineAndMultibulkPipeline(t *testing.T) {
+	r := newResp(strings.NewReader("PING\r\n*1\r\n$4\r\nPING\r\n"))
+
+	first, err := r.readRequest()
+	require.NoError(t, err)
+	assert.Equal(t, "PING", first.Array[0].Bulk)
+
+	second, err := r.readRequest()
+	require.NoError(t, err)
+	assert.Equal(t, "PING", second.Array[0].Bulk)
+}
+
+func TestRESPInlineCommandErrors(t *testing.T) {
+	for _, input := range []string{"SET \"unterminated\r\n", "PING \\x0\r\n"} {
+		_, err := newResp(strings.NewReader(input)).readRequest()
+		require.Error(t, err)
+	}
+}
+
 func TestRESPMalformedInput(t *testing.T) {
 	tests := []string{
 		"?\r\n",

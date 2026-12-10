@@ -88,7 +88,7 @@ func (s *server) handleConnection(conn net.Conn) error {
 	writer := newRespWriter(conn)
 
 	for {
-		request, err := resp.read()
+		request, err := resp.readRequest()
 		if err != nil {
 			if err == io.EOF {
 				break
