@@ -31,10 +31,34 @@ type resp struct {
 	reader *bufio.Reader
 }
 
+type respWriter struct {
+	writer io.Writer
+}
+
 func newResp(reader io.Reader) *resp {
 	return &resp{
 		reader: bufio.NewReader(reader),
 	}
+}
+
+func newRespWriter(writer io.Writer) *respWriter {
+	return &respWriter{writer: writer}
+}
+
+func (w *respWriter) write(v value) error {
+	data, err := v.marshal()
+	if err != nil {
+		return err
+	}
+
+	n, err := w.writer.Write(data)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 func (r *resp) read() (value, error) {
@@ -85,6 +109,47 @@ func (r *resp) readArray() (value, error) {
 	}
 
 	return v, nil
+}
+
+func (v value) marshal() ([]byte, error) {
+	switch v.Typ {
+	case "string":
+		return []byte(fmt.Sprintf("+%s\r\n", v.Str)), nil
+	case "error":
+		return []byte(fmt.Sprintf("-%s\r\n", v.Str)), nil
+	case "bulk":
+		return v.marshalBulk()
+	case "array":
+		return v.marshalArray()
+	case "null":
+		return []byte("$-1\r\n"), nil
+	default:
+		return nil, fmt.Errorf("unknown RESP value type %q", v.Typ)
+	}
+}
+
+func (v value) marshalBulk() ([]byte, error) {
+	data := []byte{TYPE_BULK}
+	data = strconv.AppendInt(data, int64(len(v.Bulk)), 10)
+	data = append(data, '\r', '\n')
+	data = append(data, v.Bulk...)
+	data = append(data, '\r', '\n')
+	return data, nil
+}
+
+func (v value) marshalArray() ([]byte, error) {
+	data := []byte{TYPE_ARRAY}
+	data = strconv.AppendInt(data, int64(len(v.Array)), 10)
+	data = append(data, '\r', '\n')
+
+	for _, item := range v.Array {
+		child, err := item.marshal()
+		if err != nil {
+			return nil, err
+		}
+		data = append(data, child...)
+	}
+	return data, nil
 }
 
 func (r *resp) readLine() ([]byte, int, error) {

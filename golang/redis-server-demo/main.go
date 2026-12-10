@@ -65,9 +65,10 @@ func (s *server) acceptLoop(listener net.Listener) error {
 
 func (s *server) handleConnection(conn net.Conn) error {
 	resp := newResp(conn)
+	writer := newRespWriter(conn)
 
 	for {
-		value, err := resp.read()
+		request, err := resp.read()
 		if err != nil {
 			if err == io.EOF {
 				break
@@ -77,14 +78,14 @@ func (s *server) handleConnection(conn net.Conn) error {
 			return err
 		}
 
-		if len(value.Array) == 0 {
-			if _, err := io.WriteString(conn, "-ERR empty command\r\n"); err != nil {
+		if len(request.Array) == 0 {
+			if err := writer.write(value{Typ: "error", Str: "ERR empty command"}); err != nil {
 				return err
 			}
 			continue
 		}
 
-		if _, err := io.WriteString(conn, s.handleCommand(value.Array)); err != nil {
+		if err := writer.write(s.handleCommand(request.Array)); err != nil {
 			return err
 		}
 	}
@@ -92,34 +93,34 @@ func (s *server) handleConnection(conn net.Conn) error {
 	return nil
 }
 
-func (s *server) handleCommand(args []value) string {
+func (s *server) handleCommand(args []value) value {
 	if args[0].Typ != "bulk" {
-		return "-ERR invalid command\r\n"
+		return value{Typ: "error", Str: "ERR invalid command"}
 	}
 
 	command := strings.ToUpper(args[0].Bulk)
 	switch command {
 	case "PING":
 		if len(args) != 1 {
-			return "-ERR wrong number of arguments for 'ping' command\r\n"
+			return value{Typ: "error", Str: "ERR wrong number of arguments for 'ping' command"}
 		}
-		return "+PONG\r\n"
+		return value{Typ: "string", Str: "PONG"}
 	case "SET":
 		if len(args) != 3 || args[1].Typ != "bulk" || args[2].Typ != "bulk" {
-			return "-ERR wrong number of arguments for 'set' command\r\n"
+			return value{Typ: "error", Str: "ERR wrong number of arguments for 'set' command"}
 		}
 		s.store.set(args[1].Bulk, args[2].Bulk)
-		return "+OK\r\n"
+		return value{Typ: "string", Str: "OK"}
 	case "GET":
 		if len(args) != 2 || args[1].Typ != "bulk" {
-			return "-ERR wrong number of arguments for 'get' command\r\n"
+			return value{Typ: "error", Str: "ERR wrong number of arguments for 'get' command"}
 		}
-		value, ok := s.store.get(args[1].Bulk)
+		storedValue, ok := s.store.get(args[1].Bulk)
 		if !ok {
-			return "$-1\r\n"
+			return value{Typ: "null"}
 		}
-		return fmt.Sprintf("$%d\r\n%s\r\n", len(value), value)
+		return value{Typ: "bulk", Bulk: storedValue}
 	default:
-		return "-ERR unknown command\r\n"
+		return value{Typ: "error", Str: "ERR unknown command"}
 	}
 }

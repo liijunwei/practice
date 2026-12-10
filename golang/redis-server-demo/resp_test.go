@@ -181,3 +181,32 @@ func TestReadLineRequiresCRLF(t *testing.T) {
 
 	require.Error(t, err)
 }
+
+func TestMarshal(t *testing.T) {
+	tests := []struct {
+		name  string
+		value value
+		want  string
+	}{
+		{name: "string", value: value{Typ: "string", Str: "PONG"}, want: "+PONG\r\n"},
+		{name: "error", value: value{Typ: "error", Str: "ERR failed"}, want: "-ERR failed\r\n"},
+		{name: "bulk", value: value{Typ: "bulk", Bulk: "hello"}, want: "$5\r\nhello\r\n"},
+		{name: "null", value: value{Typ: "null"}, want: "$-1\r\n"},
+		{
+			name: "array",
+			value: value{Typ: "array", Array: []value{
+				{Typ: "bulk", Bulk: "key"},
+				{Typ: "bulk", Bulk: "value"},
+			}},
+			want: "*2\r\n$3\r\nkey\r\n$5\r\nvalue\r\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := tt.value.marshal()
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(data))
+		})
+	}
+}
