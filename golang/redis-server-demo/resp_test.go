@@ -167,3 +167,17 @@ func Test_readLine(t *testing.T) {
 		assert.Equal(t, 0, nbyte)
 	})
 }
+
+func TestReadBulk(t *testing.T) {
+	v, err := newResp(strings.NewReader("$5\r\nhello\r\n")).read()
+
+	require.NoError(t, err)
+	assert.Equal(t, "bulk", v.Typ)
+	assert.Equal(t, "hello", v.Bulk)
+}
+
+func TestReadLineRequiresCRLF(t *testing.T) {
+	_, _, err := newResp(strings.NewReader("hello\n")).readLine()
+
+	require.Error(t, err)
+}

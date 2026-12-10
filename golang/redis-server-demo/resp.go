@@ -51,8 +51,7 @@ func (r *resp) read() (value, error) {
 	case TYPE_BULK:
 		return r.readBulk()
 	default:
-		fmt.Printf("Unknown type: %v", string(typ))
-		return value{}, nil
+		return value{}, fmt.Errorf("unknown RESP type %q", typ)
 	}
 }
 
@@ -70,6 +69,9 @@ func (r *resp) readArray() (value, error) {
 	len, _, err := r.readInteger()
 	if err != nil {
 		return v, err
+	}
+	if len < 0 {
+		return v, fmt.Errorf("invalid array length %d", len)
 	}
 
 	v.Array = make([]value, 0)
@@ -95,13 +97,14 @@ func (r *resp) readLine() ([]byte, int, error) {
 			return nil, 0, err
 		}
 		nbyte += 1
-		line = append(line, b)
-		if len(line) >= 2 && line[len(line)-2] == '\r' { // \r\n
-			break
+		if b == '\n' {
+			if len(line) == 0 || line[len(line)-1] != '\r' {
+				return nil, nbyte, fmt.Errorf("invalid RESP line ending")
+			}
+			return line[:len(line)-1], nbyte, nil
 		}
+		line = append(line, b)
 	}
-
-	return line[:len(line)-2], nbyte, nil
 }
 
 func (r *resp) readInteger() (int, int, error) {
@@ -126,17 +129,27 @@ func (r *resp) readBulk() (value, error) {
 	v := value{}
 	v.Typ = "bulk"
 
-	len, _, err := r.readInteger()
+	bulkLen, _, err := r.readInteger()
 	if err != nil {
 		return v, err
 	}
+	if bulkLen < 0 {
+		return v, fmt.Errorf("invalid bulk string length %d", bulkLen)
+	}
 
-	bulk := make([]byte, len)
-	r.reader.Read(bulk) // read data into buffer
+	bulk := make([]byte, bulkLen)
+	if _, err := io.ReadFull(r.reader, bulk); err != nil {
+		return v, err
+	}
 	v.Bulk = string(bulk)
 
-	// see: Test_readLine
-	r.readLine()
+	ending, _, err := r.readLine()
+	if err != nil {
+		return v, err
+	}
+	if len(ending) != 0 {
+		return v, fmt.Errorf("invalid bulk string ending")
+	}
 
 	return v, nil
 }
