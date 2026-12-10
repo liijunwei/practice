@@ -420,7 +420,10 @@ func (r *resp) readAggregate(typ string, allowStreamed, allowNull bool) (value, 
 	} else {
 		itemCount := length
 		if typ == "map" {
-			itemCount *= 2
+			itemCount, err = pairItemCount(length)
+			if err != nil {
+				return value{}, err
+			}
 		}
 		for i := uint64(0); i < itemCount; i++ {
 			item, err := r.read()
@@ -445,8 +448,12 @@ func (r *resp) readAttributed() (value, error) {
 	if err != nil {
 		return value{}, err
 	}
+	itemCount, err := pairItemCount(length)
+	if err != nil {
+		return value{}, err
+	}
 	attributes := make([]value, 0)
-	for i := uint64(0); i < length*2; i++ {
+	for i := uint64(0); i < itemCount; i++ {
 		attribute, err := r.read()
 		if err != nil {
 			return value{}, err
@@ -460,6 +467,13 @@ func (r *resp) readAttributed() (value, error) {
 	}
 	next.Attributes = append(attributes, next.Attributes...)
 	return next, nil
+}
+
+func pairItemCount(pairs uint64) (uint64, error) {
+	if pairs > math.MaxUint64/2 {
+		return 0, fmt.Errorf("protocol error: aggregate length is too large")
+	}
+	return pairs * 2, nil
 }
 
 func (r *resp) readStreamedString() (string, error) {

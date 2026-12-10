@@ -21,3 +21,16 @@ Delete `database.aof` to reset the in-memory data on the next restart.
 ### Redis serialization protocol (RESP)
 
 https://redis.io/docs/latest/develop/reference/protocol-spec/
+
+The RESP reader and writer support every RESP2 and RESP3 data type, attributes,
+streamed strings, streamed arrays/sets/maps, pipelining, and inline commands
+with quoted and escaped arguments.
+
+Protocol behavior is covered by property-based tests using Go's `testing/quick`
+plus fuzz tests:
+
+```sh
+go test ./...
+go test -fuzz=FuzzRESPDecoder -fuzztime=5s
+go test -fuzz=FuzzRESPInlineCommand -fuzztime=3s
+```

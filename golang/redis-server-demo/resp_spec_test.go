@@ -180,6 +180,8 @@ func TestRESPMalformedInput(t *testing.T) {
 		"$3\r\nab\r\n",
 		"=3\r\ntxt\r\n",
 		"%1\r\n+key\r\n",
+		"%18446744073709551615\r\n",
+		"|18446744073709551615\r\n",
 		"%?\r\n+a\r\n:1\r\n+b\r\n.\r\n",
 		"*?\r\n:1\r\n",
 		">0\r\n",
