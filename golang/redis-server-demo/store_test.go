@@ -76,3 +76,9 @@ func TestStoreEnforcesKeyTypes(t *testing.T) {
 	_, err = s.hgetall("hash")
 	assert.True(t, errors.Is(err, errWrongType))
 }
+
+func TestFlattenHash(t *testing.T) {
+	fields := map[string]string{"u1": "Ahmed", "u2": "Mohamed"}
+
+	assert.ElementsMatch(t, []string{"u1", "Ahmed", "u2", "Mohamed"}, flattenHash(fields))
+}

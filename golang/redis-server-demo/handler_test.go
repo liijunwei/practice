@@ -19,6 +19,15 @@ func TestParseCommand(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestHasBulkArguments(t *testing.T) {
+	assert.True(t, hasBulkArguments(bulkValues("SET", "key", "value"), 3))
+	assert.False(t, hasBulkArguments(bulkValues("SET", "key"), 3))
+	assert.False(t, hasBulkArguments([]value{
+		{Typ: "bulk", Bulk: "SET"},
+		{Typ: "string", Str: "key"},
+	}, 2))
+}
+
 func TestHelloReplyUsesProtocolShape(t *testing.T) {
 	resp2 := helloReply(2)
 	assert.Equal(t, "array", resp2.Typ)

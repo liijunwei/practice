@@ -94,3 +94,15 @@ func TestConcurrentWritesMatchAOFReplay(t *testing.T) {
 	replayedValue := executeTestCommand(s2, bulkValues("GET", "counter"), false)
 	assert.Equal(t, memoryValue, replayedValue)
 }
+
+func TestValidateReplayRequest(t *testing.T) {
+	command, err := validateReplayRequest(value{Typ: "array", Array: bulkValues("set", "key", "value")})
+	require.NoError(t, err)
+	assert.Equal(t, "SET", command)
+
+	_, err = validateReplayRequest(value{Typ: "array", Array: bulkValues("GET", "key")})
+	require.Error(t, err)
+
+	_, err = validateReplayRequest(value{Typ: "array"})
+	require.Error(t, err)
+}

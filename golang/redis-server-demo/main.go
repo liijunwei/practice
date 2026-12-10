@@ -127,13 +127,9 @@ func adaptReply(reply value, protocolVersion int) value {
 }
 
 func (s *server) applyRequest(request value) error {
-	if request.Typ != "array" || len(request.Array) == 0 || request.Array[0].Typ != "bulk" {
-		return fmt.Errorf("invalid request in AOF")
-	}
-
-	command := strings.ToUpper(request.Array[0].Bulk)
-	if command != "SET" && command != "HSET" {
-		return fmt.Errorf("unsupported command %q in AOF", command)
+	command, err := validateReplayRequest(request)
+	if err != nil {
+		return err
 	}
 
 	// AOF files never contain HELLO, so replay uses a fresh RESP2 connection state per command.
@@ -142,4 +138,16 @@ func (s *server) applyRequest(request value) error {
 		return fmt.Errorf("invalid %s command in AOF: %s", command, reply.Str)
 	}
 	return nil
+}
+
+func validateReplayRequest(request value) (string, error) {
+	if request.Typ != "array" || len(request.Array) == 0 || request.Array[0].Typ != "bulk" {
+		return "", fmt.Errorf("invalid request in AOF")
+	}
+
+	command := strings.ToUpper(request.Array[0].Bulk)
+	if command != "SET" && command != "HSET" {
+		return "", fmt.Errorf("unsupported command %q in AOF", command)
+	}
+	return command, nil
 }

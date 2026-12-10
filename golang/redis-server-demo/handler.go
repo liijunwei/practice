@@ -50,6 +50,18 @@ func parseCommand(args []value) (string, bool) {
 	return strings.ToUpper(args[0].Bulk), true
 }
 
+func hasBulkArguments(args []value, count int) bool {
+	if len(args) != count {
+		return false
+	}
+	for _, arg := range args {
+		if arg.Typ != "bulk" {
+			return false
+		}
+	}
+	return true
+}
+
 func handlePing(_ *server, args []value, _ bool, _ *connectionState) value {
 	if len(args) > 2 {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'ping' command"}
@@ -64,7 +76,7 @@ func handlePing(_ *server, args []value, _ bool, _ *connectionState) value {
 }
 
 func handleSet(s *server, args []value, persist bool, _ *connectionState) value {
-	if len(args) != 3 || args[1].Typ != "bulk" || args[2].Typ != "bulk" {
+	if !hasBulkArguments(args, 3) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'set' command"}
 	}
 
@@ -78,7 +90,7 @@ func handleSet(s *server, args []value, persist bool, _ *connectionState) value 
 }
 
 func handleGet(s *server, args []value, _ bool, _ *connectionState) value {
-	if len(args) != 2 || args[1].Typ != "bulk" {
+	if !hasBulkArguments(args, 2) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'get' command"}
 	}
 
@@ -93,7 +105,7 @@ func handleGet(s *server, args []value, _ bool, _ *connectionState) value {
 }
 
 func handleHSet(s *server, args []value, persist bool, _ *connectionState) value {
-	if len(args) != 4 || args[1].Typ != "bulk" || args[2].Typ != "bulk" || args[3].Typ != "bulk" {
+	if !hasBulkArguments(args, 4) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hset' command"}
 	}
 
@@ -116,7 +128,7 @@ func handleHSet(s *server, args []value, persist bool, _ *connectionState) value
 }
 
 func handleHGet(s *server, args []value, _ bool, _ *connectionState) value {
-	if len(args) != 3 || args[1].Typ != "bulk" || args[2].Typ != "bulk" {
+	if !hasBulkArguments(args, 3) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hget' command"}
 	}
 
@@ -131,7 +143,7 @@ func handleHGet(s *server, args []value, _ bool, _ *connectionState) value {
 }
 
 func handleHGetAll(s *server, args []value, _ bool, _ *connectionState) value {
-	if len(args) != 2 || args[1].Typ != "bulk" {
+	if !hasBulkArguments(args, 2) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hgetall' command"}
 	}
 

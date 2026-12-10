@@ -104,9 +104,13 @@ func (s *store) hgetall(hash string) ([]string, error) {
 		return nil, errWrongType
 	}
 
-	values := make([]string, 0, len(obj.hash)*2)
-	for field, value := range obj.hash {
+	return flattenHash(obj.hash), nil
+}
+
+func flattenHash(fields map[string]string) []string {
+	values := make([]string, 0, len(fields)*2)
+	for field, value := range fields {
 		values = append(values, field, value)
 	}
-	return values, nil
+	return values
 }
