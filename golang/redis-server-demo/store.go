@@ -25,6 +25,11 @@ type store struct {
 	objects map[string]object
 }
 
+type storeSnapshot struct {
+	stringValues map[string]string
+	hashes       map[string]map[string]string
+}
+
 func newStore() *store {
 	return &store{objects: make(map[string]object)}
 }
@@ -105,6 +110,29 @@ func (s *store) hgetall(hash string) ([]string, error) {
 	}
 
 	return flattenHash(obj.hash), nil
+}
+
+func (s *store) snapshot() storeSnapshot {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	snapshot := storeSnapshot{
+		stringValues: make(map[string]string),
+		hashes:       make(map[string]map[string]string),
+	}
+	for key, obj := range s.objects {
+		switch obj.kind {
+		case objectString:
+			snapshot.stringValues[key] = obj.string
+		case objectHash:
+			fields := make(map[string]string, len(obj.hash))
+			for field, value := range obj.hash {
+				fields[field] = value
+			}
+			snapshot.hashes[key] = fields
+		}
+	}
+	return snapshot
 }
 
 func flattenHash(fields map[string]string) []string {

@@ -82,3 +82,18 @@ func TestFlattenHash(t *testing.T) {
 
 	assert.ElementsMatch(t, []string{"u1", "Ahmed", "u2", "Mohamed"}, flattenHash(fields))
 }
+
+func TestStoreSnapshotIsIndependent(t *testing.T) {
+	s := newStore()
+	s.set("string", "value")
+	_, err := s.hset("hash", "field", "value")
+	assert.NoError(t, err)
+
+	snapshot := s.snapshot()
+	s.set("string", "changed")
+	_, err = s.hset("hash", "field", "changed")
+	assert.NoError(t, err)
+
+	assert.Equal(t, "value", snapshot.stringValues["string"])
+	assert.Equal(t, "value", snapshot.hashes["hash"]["field"])
+}

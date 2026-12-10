@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -105,4 +106,43 @@ func TestValidateReplayRequest(t *testing.T) {
 
 	_, err = validateReplayRequest(value{Typ: "array"})
 	require.Error(t, err)
+}
+
+func TestAOFRewriteCompactsAndSupportsLaterWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database.aof")
+	aof, err := newAOF(path)
+	require.NoError(t, err)
+
+	s := newServer("", 0)
+	s.aof = aof
+	for i := 0; i < 20; i++ {
+		executeTestCommand(s, bulkValues("SET", "counter", strconv.Itoa(i)), true)
+		executeTestCommand(s, bulkValues("HSET", "users", "name", strconv.Itoa(i)), true)
+	}
+	executeTestCommand(s, bulkValues("HSET", "users", "role", "admin"), true)
+
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, executeTestCommand(s, bulkValues("BGREWRITEAOF"), false))
+	compacted, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Less(t, compacted.Size(), before.Size())
+
+	executeTestCommand(s, bulkValues("SET", "after", "rewrite"), true)
+	require.NoError(t, aof.close())
+
+	replayed, err := newAOF(path)
+	require.NoError(t, err)
+	defer replayed.close()
+	restored := newServer("", 0)
+	require.NoError(t, replayed.read(restored.applyRequest))
+
+	assert.Equal(t, value{Typ: "bulk", Bulk: "19"}, executeTestCommand(restored, bulkValues("GET", "counter"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "19"}, executeTestCommand(restored, bulkValues("HGET", "users", "name"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "admin"}, executeTestCommand(restored, bulkValues("HGET", "users", "role"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "rewrite"}, executeTestCommand(restored, bulkValues("GET", "after"), false))
+
+	tempFiles, err := filepath.Glob(filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".rewrite-*"))
+	require.NoError(t, err)
+	assert.Empty(t, tempFiles)
 }

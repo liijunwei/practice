@@ -56,3 +56,27 @@ func TestFailedHelloDoesNotChangeConnection(t *testing.T) {
 	require.Equal(t, "error", reply.Typ)
 	assert.Equal(t, defaultProtocolVersion, connection.protocolVersion)
 }
+
+func TestBuildAOFCommandsIsDeterministic(t *testing.T) {
+	commands := buildAOFCommands(storeSnapshot{
+		stringValues: map[string]string{"z": "last", "a": "first"},
+		hashes: map[string]map[string]string{
+			"hash": {"b": "2", "a": "1"},
+		},
+	})
+
+	assert.Equal(t, []value{
+		bulkCommand("SET", "a", "first"),
+		bulkCommand("SET", "z", "last"),
+		bulkCommand("HSET", "hash", "a", "1"),
+		bulkCommand("HSET", "hash", "b", "2"),
+	}, commands)
+}
+
+func TestBGRewriteAOFRequiresPersistence(t *testing.T) {
+	s := newServer("", 0)
+
+	reply := executeTestCommand(s, bulkValues("BGREWRITEAOF"), false)
+
+	assert.Equal(t, value{Typ: "error", Str: "ERR persistence disabled"}, reply)
+}
