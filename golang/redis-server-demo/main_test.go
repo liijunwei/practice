@@ -158,6 +158,20 @@ func TestListenAddress(t *testing.T) {
 	assert.Equal(t, "[::1]:6378", listenAddress("::1", 6378))
 }
 
+func TestParseConfig(t *testing.T) {
+	cfg, err := parseConfig(nil)
+	require.NoError(t, err)
+	assert.Equal(t, "database.aof", cfg.aofPath)
+
+	cfg, err = parseConfig([]string{"-aof", "/tmp/redis-test.aof"})
+	require.NoError(t, err)
+	assert.Equal(t, "/tmp/redis-test.aof", cfg.aofPath)
+
+	cfg, err = parseConfig([]string{"-aof", ""})
+	require.NoError(t, err)
+	assert.Empty(t, cfg.aofPath)
+}
+
 func TestServerStopsOnContextCancellation(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

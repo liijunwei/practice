@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -16,29 +17,49 @@ import (
 )
 
 func main() {
+	cfg, err := parseConfig(os.Args[1:])
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx); err != nil {
+	if err := run(ctx, cfg); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context) (err error) {
-	aof, err := newAOF("database.aof")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := aof.close(); err == nil {
-			err = closeErr
-		}
-	}()
+type config struct {
+	aofPath string
+}
 
-	s := newServer("localhost", 6378)
-	if err := aof.read(s.applyRequest); err != nil {
-		return err
+func parseConfig(args []string) (config, error) {
+	flags := flag.NewFlagSet("redis-server-demo", flag.ContinueOnError)
+	aofPath := flags.String("aof", "database.aof", "AOF file path; empty disables persistence")
+	if err := flags.Parse(args); err != nil {
+		return config{}, err
 	}
-	s.aof = aof
+	return config{aofPath: *aofPath}, nil
+}
+
+func run(ctx context.Context, cfg config) (err error) {
+	s := newServer("localhost", 6378)
+	if cfg.aofPath != "" {
+		aof, err := newAOF(cfg.aofPath)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if closeErr := aof.close(); err == nil {
+				err = closeErr
+			}
+		}()
+
+		if err := aof.read(s.applyRequest); err != nil {
+			return err
+		}
+		s.aof = aof
+	}
 	return s.run(ctx)
 }
 
