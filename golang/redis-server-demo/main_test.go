@@ -35,12 +35,12 @@ func TestHandleConnectionCommands(t *testing.T) {
 func TestHandleHashCommands(t *testing.T) {
 	s := newServer("", 0)
 
-	assert.Equal(t, value{Typ: "integer", Num: 1}, s.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed")))
-	assert.Equal(t, value{Typ: "integer", Num: 0}, s.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed")))
-	assert.Equal(t, value{Typ: "bulk", Bulk: "Ahmed"}, s.handleCommand(bulkValues("HGET", "users", "u1")))
-	assert.Equal(t, value{Typ: "null"}, s.handleCommand(bulkValues("HGET", "users", "missing")))
+	assert.Equal(t, value{Typ: "integer", Num: 1}, s.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed"), false))
+	assert.Equal(t, value{Typ: "integer", Num: 0}, s.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "Ahmed"}, s.handleCommand(bulkValues("HGET", "users", "u1"), false))
+	assert.Equal(t, value{Typ: "null"}, s.handleCommand(bulkValues("HGET", "users", "missing"), false))
 
-	all := s.handleCommand(bulkValues("HGETALL", "users"))
+	all := s.handleCommand(bulkValues("HGETALL", "users"), false)
 	assert.Equal(t, "array", all.Typ)
 	assert.Len(t, all.Array, 2)
 	assert.Contains(t, all.Array, value{Typ: "bulk", Bulk: "u1"})

@@ -6,17 +6,37 @@ import (
 	"log"
 	"net"
 	"strings"
+	"sync"
 )
 
 func main() {
-	log.Fatal(newServer("localhost", 6378).run())
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	aof, err := newAOF("database.aof")
+	if err != nil {
+		return err
+	}
+	defer aof.close()
+
+	s := newServer("localhost", 6378)
+	if err := aof.read(s.applyRequest); err != nil {
+		return err
+	}
+	s.aof = aof
+	return s.run()
 }
 
 type server struct {
-	ip    string
-	port  int
-	quit  chan struct{}
-	store *store
+	ip      string
+	port    int
+	quit    chan struct{}
+	store   *store
+	aof     *aof
+	writeMu sync.Mutex
 }
 
 func newServer(ip string, port int) *server {
@@ -85,7 +105,7 @@ func (s *server) handleConnection(conn net.Conn) error {
 			continue
 		}
 
-		if err := writer.write(s.handleCommand(request.Array)); err != nil {
+		if err := writer.write(s.handleCommand(request.Array, true)); err != nil {
 			return err
 		}
 	}
@@ -93,7 +113,24 @@ func (s *server) handleConnection(conn net.Conn) error {
 	return nil
 }
 
-func (s *server) handleCommand(args []value) value {
+func (s *server) applyRequest(request value) error {
+	if request.Typ != "array" || len(request.Array) == 0 || request.Array[0].Typ != "bulk" {
+		return fmt.Errorf("invalid request in AOF")
+	}
+
+	command := strings.ToUpper(request.Array[0].Bulk)
+	if command != "SET" && command != "HSET" {
+		return fmt.Errorf("unsupported command %q in AOF", command)
+	}
+
+	reply := s.handleCommand(request.Array, false)
+	if reply.Typ == "error" {
+		return fmt.Errorf("invalid %s command in AOF: %s", command, reply.Str)
+	}
+	return nil
+}
+
+func (s *server) handleCommand(args []value, persist bool) value {
 	if args[0].Typ != "bulk" {
 		return value{Typ: "error", Str: "ERR invalid command"}
 	}
@@ -115,6 +152,11 @@ func (s *server) handleCommand(args []value) value {
 		if len(args) != 3 || args[1].Typ != "bulk" || args[2].Typ != "bulk" {
 			return value{Typ: "error", Str: "ERR wrong number of arguments for 'set' command"}
 		}
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		if err := s.persist(args, persist); err != nil {
+			return value{Typ: "error", Str: "ERR persistence failed"}
+		}
 		s.store.set(args[1].Bulk, args[2].Bulk)
 		return value{Typ: "string", Str: "OK"}
 	case "GET":
@@ -129,6 +171,11 @@ func (s *server) handleCommand(args []value) value {
 	case "HSET":
 		if len(args) != 4 || args[1].Typ != "bulk" || args[2].Typ != "bulk" || args[3].Typ != "bulk" {
 			return value{Typ: "error", Str: "ERR wrong number of arguments for 'hset' command"}
+		}
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		if err := s.persist(args, persist); err != nil {
+			return value{Typ: "error", Str: "ERR persistence failed"}
 		}
 		added := s.store.hset(args[1].Bulk, args[2].Bulk, args[3].Bulk)
 		if added {
@@ -157,4 +204,11 @@ func (s *server) handleCommand(args []value) value {
 	default:
 		return value{Typ: "error", Str: "ERR unknown command"}
 	}
+}
+
+func (s *server) persist(args []value, persist bool) error {
+	if !persist || s.aof == nil {
+		return nil
+	}
+	return s.aof.write(args)
 }

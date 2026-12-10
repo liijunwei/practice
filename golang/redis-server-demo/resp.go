@@ -68,8 +68,6 @@ func (r *resp) read() (value, error) {
 		return value{}, err
 	}
 
-	fmt.Printf("_type: %v -> %q\n", string(typ), typ)
-
 	switch typ {
 	case TYPE_ARRAY:
 		return r.readArray()
