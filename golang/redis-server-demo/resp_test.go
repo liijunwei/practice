@@ -205,7 +205,7 @@ func TestMarshal(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			data, err := marshalValue(tt.value)
+			data, err := tt.value.marshal()
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, string(data))
 		})

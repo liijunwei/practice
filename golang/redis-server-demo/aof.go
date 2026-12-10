@@ -21,7 +21,7 @@ func newAOF(path string) (*aof, error) {
 }
 
 func (a *aof) write(args []value) error {
-	data, err := marshalValue(value{Typ: "array", Array: args})
+	data, err := (value{Typ: "array", Array: args}).marshal()
 	if err != nil {
 		return err
 	}

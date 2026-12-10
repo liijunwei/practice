@@ -21,7 +21,7 @@ func TestRESPRoundTripPBT(t *testing.T) {
 		Rand:     rand.New(rand.NewSource(1)),
 	}
 	requireProperty(t, quick.Check(func(input value) bool {
-		encoded, err := marshalValue(input)
+		encoded, err := input.marshal()
 		if err != nil {
 			return false
 		}
@@ -29,7 +29,7 @@ func TestRESPRoundTripPBT(t *testing.T) {
 		if err != nil {
 			return false
 		}
-		reencoded, err := marshalValue(decoded)
+		reencoded, err := decoded.marshal()
 		return err == nil && bytes.Equal(encoded, reencoded)
 	}, config))
 }
@@ -40,11 +40,11 @@ func TestRESPPipelinePBT(t *testing.T) {
 		Rand:     rand.New(rand.NewSource(2)),
 	}
 	requireProperty(t, quick.Check(func(first, second value) bool {
-		firstWire, err := marshalValue(first)
+		firstWire, err := first.marshal()
 		if err != nil {
 			return false
 		}
-		secondWire, err := marshalValue(second)
+		secondWire, err := second.marshal()
 		if err != nil {
 			return false
 		}
@@ -59,11 +59,11 @@ func TestRESPPipelinePBT(t *testing.T) {
 			return false
 		}
 
-		reencodedFirst, err := marshalValue(decodedFirst)
+		reencodedFirst, err := decodedFirst.marshal()
 		if err != nil {
 			return false
 		}
-		reencodedSecond, err := marshalValue(decodedSecond)
+		reencodedSecond, err := decodedSecond.marshal()
 		return err == nil &&
 			bytes.Equal(firstWire, reencodedFirst) &&
 			bytes.Equal(secondWire, reencodedSecond)
@@ -76,7 +76,7 @@ func TestRESPTruncatedWirePBT(t *testing.T) {
 		Rand:     rand.New(rand.NewSource(3)),
 	}
 	requireProperty(t, quick.Check(func(input value) bool {
-		encoded, err := marshalValue(input)
+		encoded, err := input.marshal()
 		if err != nil {
 			return false
 		}

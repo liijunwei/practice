@@ -17,7 +17,14 @@ func newConnectionState() *connectionState {
 	return &connectionState{protocolVersion: defaultProtocolVersion}
 }
 
-type commandHandler func(*server, []value, bool, *connectionState) value
+// commandContext is an immutable request snapshot; mutable dependencies are passed separately.
+type commandContext struct {
+	args            []value
+	persist         bool
+	protocolVersion int
+}
+
+type commandHandler func(*server, *connectionState, commandContext) value
 
 var commandHandlers = map[string]commandHandler{
 	"PING":    handlePing,
@@ -40,7 +47,11 @@ func (s *server) executeCommand(args []value, persist bool, connection *connecti
 	if !ok {
 		return value{Typ: "error", Str: "ERR unknown command"}
 	}
-	return handler(s, args, persist, connection)
+	return handler(s, connection, commandContext{
+		args:            args,
+		persist:         persist,
+		protocolVersion: connection.protocolVersion,
+	})
 }
 
 func parseCommand(args []value) (string, bool) {
@@ -62,7 +73,8 @@ func hasBulkArguments(args []value, count int) bool {
 	return true
 }
 
-func handlePing(_ *server, args []value, _ bool, _ *connectionState) value {
+func handlePing(_ *server, _ *connectionState, ctx commandContext) value {
+	args := ctx.args
 	if len(args) > 2 {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'ping' command"}
 	}
@@ -75,21 +87,23 @@ func handlePing(_ *server, args []value, _ bool, _ *connectionState) value {
 	return value{Typ: "string", Str: "PONG"}
 }
 
-func handleSet(s *server, args []value, persist bool, _ *connectionState) value {
+func handleSet(s *server, _ *connectionState, ctx commandContext) value {
+	args := ctx.args
 	if !hasBulkArguments(args, 3) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'set' command"}
 	}
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.persist(args, persist); err != nil {
+	if err := s.persist(args, ctx.persist); err != nil {
 		return value{Typ: "error", Str: "ERR persistence failed"}
 	}
 	s.store.set(args[1].Bulk, args[2].Bulk)
 	return value{Typ: "string", Str: "OK"}
 }
 
-func handleGet(s *server, args []value, _ bool, _ *connectionState) value {
+func handleGet(s *server, _ *connectionState, ctx commandContext) value {
+	args := ctx.args
 	if !hasBulkArguments(args, 2) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'get' command"}
 	}
@@ -104,7 +118,8 @@ func handleGet(s *server, args []value, _ bool, _ *connectionState) value {
 	return value{Typ: "bulk", Bulk: storedValue}
 }
 
-func handleHSet(s *server, args []value, persist bool, _ *connectionState) value {
+func handleHSet(s *server, _ *connectionState, ctx commandContext) value {
+	args := ctx.args
 	if !hasBulkArguments(args, 4) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hset' command"}
 	}
@@ -114,7 +129,7 @@ func handleHSet(s *server, args []value, persist bool, _ *connectionState) value
 	if err := s.store.checkHash(args[1].Bulk); err != nil {
 		return wrongTypeReply()
 	}
-	if err := s.persist(args, persist); err != nil {
+	if err := s.persist(args, ctx.persist); err != nil {
 		return value{Typ: "error", Str: "ERR persistence failed"}
 	}
 	added, err := s.store.hset(args[1].Bulk, args[2].Bulk, args[3].Bulk)
@@ -127,7 +142,8 @@ func handleHSet(s *server, args []value, persist bool, _ *connectionState) value
 	return value{Typ: "integer", Num: 0}
 }
 
-func handleHGet(s *server, args []value, _ bool, _ *connectionState) value {
+func handleHGet(s *server, _ *connectionState, ctx commandContext) value {
+	args := ctx.args
 	if !hasBulkArguments(args, 3) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hget' command"}
 	}
@@ -142,7 +158,8 @@ func handleHGet(s *server, args []value, _ bool, _ *connectionState) value {
 	return value{Typ: "bulk", Bulk: storedValue}
 }
 
-func handleHGetAll(s *server, args []value, _ bool, _ *connectionState) value {
+func handleHGetAll(s *server, _ *connectionState, ctx commandContext) value {
+	args := ctx.args
 	if !hasBulkArguments(args, 2) {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hgetall' command"}
 	}
@@ -154,12 +171,13 @@ func handleHGetAll(s *server, args []value, _ bool, _ *connectionState) value {
 	return bulkArrayReply(storedValues)
 }
 
-func handleHello(_ *server, args []value, _ bool, connection *connectionState) value {
+func handleHello(_ *server, connection *connectionState, ctx commandContext) value {
+	args := ctx.args
 	if len(args) > 2 {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hello' command"}
 	}
 
-	version := connection.protocolVersion
+	version := ctx.protocolVersion
 	if len(args) == 2 {
 		if args[1].Typ != "bulk" {
 			return value{Typ: "error", Str: "ERR invalid protocol version"}
