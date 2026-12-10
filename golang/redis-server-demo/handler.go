@@ -17,14 +17,7 @@ func newConnectionState() *connectionState {
 	return &connectionState{protocolVersion: defaultProtocolVersion}
 }
 
-type commandContext struct {
-	server     *server
-	args       []value
-	persist    bool
-	connection *connectionState
-}
-
-type commandHandler func(commandContext) value
+type commandHandler func(*server, []value, bool, *connectionState) value
 
 var commandHandlers = map[string]commandHandler{
 	"PING":    handlePing,
@@ -38,25 +31,26 @@ var commandHandlers = map[string]commandHandler{
 
 // executeCommand dispatches one command with the state of its client connection.
 func (s *server) executeCommand(args []value, persist bool, connection *connectionState) value {
-	if len(args) == 0 || args[0].Typ != "bulk" {
+	command, ok := parseCommand(args)
+	if !ok {
 		return value{Typ: "error", Str: "ERR invalid command"}
 	}
 
-	command := strings.ToUpper(args[0].Bulk)
 	handler, ok := commandHandlers[command]
 	if !ok {
 		return value{Typ: "error", Str: "ERR unknown command"}
 	}
-	return handler(commandContext{
-		server:     s,
-		args:       args,
-		persist:    persist,
-		connection: connection,
-	})
+	return handler(s, args, persist, connection)
 }
 
-func handlePing(ctx commandContext) value {
-	args := ctx.args
+func parseCommand(args []value) (string, bool) {
+	if len(args) == 0 || args[0].Typ != "bulk" {
+		return "", false
+	}
+	return strings.ToUpper(args[0].Bulk), true
+}
+
+func handlePing(_ *server, args []value, _ bool, _ *connectionState) value {
 	if len(args) > 2 {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'ping' command"}
 	}
@@ -69,28 +63,26 @@ func handlePing(ctx commandContext) value {
 	return value{Typ: "string", Str: "PONG"}
 }
 
-func handleSet(ctx commandContext) value {
-	args := ctx.args
+func handleSet(s *server, args []value, persist bool, _ *connectionState) value {
 	if len(args) != 3 || args[1].Typ != "bulk" || args[2].Typ != "bulk" {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'set' command"}
 	}
 
-	ctx.server.writeMu.Lock()
-	defer ctx.server.writeMu.Unlock()
-	if err := ctx.server.persist(args, ctx.persist); err != nil {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.persist(args, persist); err != nil {
 		return value{Typ: "error", Str: "ERR persistence failed"}
 	}
-	ctx.server.store.set(args[1].Bulk, args[2].Bulk)
+	s.store.set(args[1].Bulk, args[2].Bulk)
 	return value{Typ: "string", Str: "OK"}
 }
 
-func handleGet(ctx commandContext) value {
-	args := ctx.args
+func handleGet(s *server, args []value, _ bool, _ *connectionState) value {
 	if len(args) != 2 || args[1].Typ != "bulk" {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'get' command"}
 	}
 
-	storedValue, ok, err := ctx.server.store.get(args[1].Bulk)
+	storedValue, ok, err := s.store.get(args[1].Bulk)
 	if err != nil {
 		return wrongTypeReply()
 	}
@@ -100,21 +92,20 @@ func handleGet(ctx commandContext) value {
 	return value{Typ: "bulk", Bulk: storedValue}
 }
 
-func handleHSet(ctx commandContext) value {
-	args := ctx.args
+func handleHSet(s *server, args []value, persist bool, _ *connectionState) value {
 	if len(args) != 4 || args[1].Typ != "bulk" || args[2].Typ != "bulk" || args[3].Typ != "bulk" {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hset' command"}
 	}
 
-	ctx.server.writeMu.Lock()
-	defer ctx.server.writeMu.Unlock()
-	if err := ctx.server.store.checkHash(args[1].Bulk); err != nil {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.store.checkHash(args[1].Bulk); err != nil {
 		return wrongTypeReply()
 	}
-	if err := ctx.server.persist(args, ctx.persist); err != nil {
+	if err := s.persist(args, persist); err != nil {
 		return value{Typ: "error", Str: "ERR persistence failed"}
 	}
-	added, err := ctx.server.store.hset(args[1].Bulk, args[2].Bulk, args[3].Bulk)
+	added, err := s.store.hset(args[1].Bulk, args[2].Bulk, args[3].Bulk)
 	if err != nil {
 		return wrongTypeReply()
 	}
@@ -124,13 +115,12 @@ func handleHSet(ctx commandContext) value {
 	return value{Typ: "integer", Num: 0}
 }
 
-func handleHGet(ctx commandContext) value {
-	args := ctx.args
+func handleHGet(s *server, args []value, _ bool, _ *connectionState) value {
 	if len(args) != 3 || args[1].Typ != "bulk" || args[2].Typ != "bulk" {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hget' command"}
 	}
 
-	storedValue, ok, err := ctx.server.store.hget(args[1].Bulk, args[2].Bulk)
+	storedValue, ok, err := s.store.hget(args[1].Bulk, args[2].Bulk)
 	if err != nil {
 		return wrongTypeReply()
 	}
@@ -140,30 +130,24 @@ func handleHGet(ctx commandContext) value {
 	return value{Typ: "bulk", Bulk: storedValue}
 }
 
-func handleHGetAll(ctx commandContext) value {
-	args := ctx.args
+func handleHGetAll(s *server, args []value, _ bool, _ *connectionState) value {
 	if len(args) != 2 || args[1].Typ != "bulk" {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hgetall' command"}
 	}
 
-	storedValues, err := ctx.server.store.hgetall(args[1].Bulk)
+	storedValues, err := s.store.hgetall(args[1].Bulk)
 	if err != nil {
 		return wrongTypeReply()
 	}
-	values := make([]value, 0, len(storedValues))
-	for _, storedValue := range storedValues {
-		values = append(values, value{Typ: "bulk", Bulk: storedValue})
-	}
-	return value{Typ: "array", Array: values}
+	return bulkArrayReply(storedValues)
 }
 
-func handleHello(ctx commandContext) value {
-	args := ctx.args
+func handleHello(_ *server, args []value, _ bool, connection *connectionState) value {
 	if len(args) > 2 {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hello' command"}
 	}
 
-	version := ctx.connection.protocolVersion
+	version := connection.protocolVersion
 	if len(args) == 2 {
 		if args[1].Typ != "bulk" {
 			return value{Typ: "error", Str: "ERR invalid protocol version"}
@@ -175,8 +159,12 @@ func handleHello(ctx commandContext) value {
 		version = parsed
 	}
 	// Mutate only after validation so a failed HELLO leaves negotiation unchanged.
-	ctx.connection.protocolVersion = version
+	connection.protocolVersion = version
 
+	return helloReply(version)
+}
+
+func helloReply(version int) value {
 	fields := []value{
 		{Typ: "bulk", Bulk: "server"},
 		{Typ: "bulk", Bulk: "redis-server-demo"},
@@ -197,6 +185,14 @@ func handleHello(ctx commandContext) value {
 		return value{Typ: "map", Array: fields}
 	}
 	return value{Typ: "array", Array: fields}
+}
+
+func bulkArrayReply(values []string) value {
+	items := make([]value, 0, len(values))
+	for _, item := range values {
+		items = append(items, value{Typ: "bulk", Bulk: item})
+	}
+	return value{Typ: "array", Array: items}
 }
 
 func wrongTypeReply() value {

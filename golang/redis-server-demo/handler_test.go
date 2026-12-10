@@ -1,0 +1,49 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestParseCommand(t *testing.T) {
+	command, ok := parseCommand(bulkValues("sEt", "key", "value"))
+	assert.True(t, ok)
+	assert.Equal(t, "SET", command)
+
+	_, ok = parseCommand(nil)
+	assert.False(t, ok)
+
+	_, ok = parseCommand([]value{{Typ: "string", Str: "PING"}})
+	assert.False(t, ok)
+}
+
+func TestHelloReplyUsesProtocolShape(t *testing.T) {
+	resp2 := helloReply(2)
+	assert.Equal(t, "array", resp2.Typ)
+	assert.Contains(t, resp2.Array, value{Typ: "integer", Num: 2})
+
+	resp3 := helloReply(3)
+	assert.Equal(t, "map", resp3.Typ)
+	assert.Contains(t, resp3.Array, value{Typ: "integer", Num: 3})
+}
+
+func TestBulkArrayReply(t *testing.T) {
+	reply := bulkArrayReply([]string{"field", "value"})
+
+	assert.Equal(t, value{Typ: "array", Array: []value{
+		{Typ: "bulk", Bulk: "field"},
+		{Typ: "bulk", Bulk: "value"},
+	}}, reply)
+}
+
+func TestFailedHelloDoesNotChangeConnection(t *testing.T) {
+	s := newServer("", 0)
+	connection := newConnectionState()
+
+	reply := s.executeCommand(bulkValues("HELLO", "4"), false, connection)
+
+	require.Equal(t, "error", reply.Typ)
+	assert.Equal(t, defaultProtocolVersion, connection.protocolVersion)
+}
