@@ -1,0 +1,9 @@
+.gradle/
+build/
+target/
+.jqwik-database
+*.aof
+.idea/
+*.iml
+.vscode/
+
