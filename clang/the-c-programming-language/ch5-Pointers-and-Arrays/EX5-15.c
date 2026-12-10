@@ -4,7 +4,7 @@ page 105
 增加-f选项, 使得排序过程不考虑字母大小写之间的区别
 例如: 比较a和A时认为他们相等
 
-TODO 和 ch5-Pointers-and-Arrays/EX5-14.c 一起搞懂
+-f 只是切换到不区分大小写的比较器；同时给出 -n 时优先按数值比较。
 */
 
 #include <ctype.h>
@@ -21,8 +21,10 @@ TODO 和 ch5-Pointers-and-Arrays/EX5-14.c 一起搞懂
 #define FOLD 4    /* fold upper and lower cases */
 #define LINES 100 /* max number of lines to be sorted */
 
-int charcmp(char *, char *);
-void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *));
+int stringcmp(const void *, const void *);
+int charcmp(const void *, const void *);
+void custom_qsort(void *v[], int left, int right,
+                  int (*comp)(const void *, const void *));
 void printlines(char *lineptr[], int nlines, int order);
 
 static char option = 0;
@@ -64,16 +66,13 @@ int main(int argc, char const *argv[]) {
   if (argc) {
     printf("Usage: sort -fnr\n");
   } else {
-    if ((nlines = readlines(lineptr, LINES)) > 0) {
+    if ((nlines = readlines(lineptr, LINES)) >= 0) {
       if (option & NUMERIC) {
-        custom_qsort((void **)lineptr, 0, nlines - 1,
-                     (int (*)(void *, void *))numcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, numcmp);
       } else if (option & FOLD) {
-        custom_qsort((void **)lineptr, 0, nlines - 1,
-                     (int (*)(void *, void *))charcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, charcmp);
       } else {
-        custom_qsort((void **)lineptr, 0, nlines - 1,
-                     (int (*)(void *, void *))strcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, stringcmp);
       }
 
       printlines(lineptr, nlines, option & DECR);
@@ -103,7 +102,14 @@ void printlines(char *lineptr[], int nlines, int decr) {
 /* return < 0 if s < t  */
 /* return   0 if s == t */
 /* return > 0 if s > t  */
-int charcmp(char *s, char *t) {
+int stringcmp(const void *s1, const void *s2) {
+  return strcmp(s1, s2);
+}
+
+int charcmp(const void *v1, const void *v2) {
+  const char *s = v1;
+  const char *t = v2;
+
   for (; tolower(*s) == tolower(*t); s++, t++) {
     if (*s == '\0') {
       return 0;
@@ -119,7 +125,8 @@ void swap(void *v[], int i, int j) {
   v[j] = temp;
 }
 
-void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *)) {
+void custom_qsort(void *v[], int left, int right,
+                  int (*comp)(const void *, const void *)) {
   int i;
   int last;
 

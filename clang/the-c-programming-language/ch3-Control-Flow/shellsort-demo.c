@@ -1,15 +1,12 @@
+#include <assert.h>
 #include <stdio.h>
 
 #define ARR_SIZE 10
 
 // page 51
 
-// TODO 看明白这个排序算法
-
-// 最外层for循环 控制两个被比较元素之间的距离, 从n/2开始, 逐步进行分析,
-// 直到距离为0 中间层for循环 用于在元素间移动位置 最内层for循环
-// 用于比较各各对相距gap个位置的元素, 当这两个元素逆序时, 把他们互换过来
-// 由于gap的值最终将递减到1, 因此所有元素最终都会位于正确的排序位置上
+// gap 从 n/2 逐步缩小；每个 gap 内把相距 gap 的逆序元素交换。
+// 当 gap 缩小到 1 时，算法退化为插入排序，因此最终整个数组有序。
 
 void shellsort(int v[], int n) {
   int gap;
@@ -36,11 +33,14 @@ void print_arr(char *info, const int v[]) {
   printf("\n");
 }
 
-int main(int argc, char const *argv[]) {
+int main(void) {
   int a[ARR_SIZE] = {2022, 9, 2, 2021, 1, 3, 4, 8, 19, 1999};
   print_arr("before", a);
 
   shellsort(a, ARR_SIZE);
+  for (int i = 1; i < ARR_SIZE; i++) {
+    assert(a[i - 1] <= a[i]);
+  }
   print_arr("after ", a);
 
   return 0;

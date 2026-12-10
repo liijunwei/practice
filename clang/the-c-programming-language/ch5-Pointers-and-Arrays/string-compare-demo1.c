@@ -15,7 +15,7 @@ int custom_strcmp(char *s, const char *t) {
     }
   }
 
-  // printf("i = %d s[i] = %d t[i] = %d \n", i, s[i], t[i]);
+  // "abc" 与 "abcd" 在 i=3 首次不等：0 - 'd'，当前平台结果为 -100。
   return s[i] - t[i];
 }
 
@@ -23,13 +23,12 @@ void format_and_print(char *s, char *t) {
   printf("[%s] |\t [%s] -> %d\n", s, t, custom_strcmp(s, t));
 }
 
-int main(int argc, char const *argv[]) {
+int main(void) {
   format_and_print("abc", "abd");
   format_and_print("abd", "abc");
   format_and_print("abc", "abc");
   format_and_print("abc", "acc");
-  format_and_print("abc", "abcd"); // TODO 为什么这种情况结果为-100, i.e. 为什么
-                                   // 没有进入 `if(s[i] == '\0')` 分支???
+  format_and_print("abc", "abcd");
 
   return 0;
 }

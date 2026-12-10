@@ -6,8 +6,6 @@
 /*
 page 53
 
-TODO not clear
-
 在数的二进制补码表示中, 我们编写的itoa函数不能处理最大的负数, 即n等于 `-(2^字长
 - 1)` 的情况
 1. 请解释其原因
@@ -57,12 +55,13 @@ void itoa(int n, char s[]) {
   reverse(s);
 }
 
-int main(int argc, char const *argv[]) {
-  // printf("min: %d\n", INT_MIN); // -2147483648
+int main(void) {
   char buffer[100];
+  char expected[100];
 
-  itoa(-2147483648, buffer);
-  assert(strcmp("-2147483648", buffer) == 0);
+  itoa(INT_MIN, buffer);
+  snprintf(expected, sizeof(expected), "%d", INT_MIN);
+  assert(strcmp(expected, buffer) == 0);
 
   itoa(998, buffer);
   assert(strcmp("998", buffer) == 0);

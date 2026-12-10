@@ -5,14 +5,12 @@
 
 // 编写程序, 删除每个输入行末尾的空格及制表符, 并删除完全是空格的行
 
-// TODO 如何验证程序的正确性?
-
 int custom_getline(char s[], int limit);
 int remove_blank(char s[]);
 #define LENTH_MAX 1000
 
-int main() {
-  char buffer[100];
+int main(void) {
+  char buffer[LENTH_MAX];
 
   while (custom_getline(buffer, LENTH_MAX) > 0) {
     if (remove_blank(buffer) > 0) {
@@ -42,26 +40,19 @@ int custom_getline(char s[], int limit) {
 }
 
 int remove_blank(char s[]) {
-  printf("string length is %ld\n", strlen(s));
-  int i = 0;
-  while (s[i] != '\n') {
-    ++i; // find new line character
-  }
+  int i = strlen(s);
 
-  --i; // backoff from '\n'
-
-  while (i > 0 && (i == ' ' || i == '\t')) {
+  if (i > 0 && s[i - 1] == '\n') {
     --i;
   }
 
-  if (i > 0) { // non blank line?
-    ++i;
-    s[i] = '\n'; // put back '\n'
-    ++i;
-    s[i] = '\0'; // put back '\0'
+  while (i > 0 && (s[i - 1] == ' ' || s[i - 1] == '\t')) {
+    --i;
   }
 
-  printf("line->\n %sreturns %d\n", s, i);
-  printf("string length is %ld\n", strlen(s));
+  if (i > 0) {
+    s[i++] = '\n';
+  }
+  s[i] = '\0';
   return i;
 }

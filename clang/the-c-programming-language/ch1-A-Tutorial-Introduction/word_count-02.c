@@ -9,8 +9,6 @@
 
 // page 15 练习1-11
 
-// TODO 如何用程序测试?(assert)
-
 // 统计输入的 行数/单词数/字符数
 
 /*
@@ -38,7 +36,7 @@ OK.2 如果程序存在错误, 那么什么类型的输入最可能发现这类�
 + 单词出现于一串空格之后的情况
 */
 
-int main() {
+int main(void) {
   int num_line = 0;
   int num_word = 0;
   int num_char = 0;

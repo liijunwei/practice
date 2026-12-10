@@ -1,14 +1,14 @@
 #include <stdio.h>
+#include <string.h>
 #define MAXLINE 100
 
 int custom_getline(char line[], int lim);
 void copy(char to[], char from[]);
 
-// TODO use gdb to debug
 // page 29
 // 打印最长的输出行
 
-int main() {
+int main(void) {
   int len;
   int max;
   char line[MAXLINE];
@@ -24,6 +24,9 @@ int main() {
 
   if (max > 0) {
     printf("longest exists: %s", longest);
+    if (longest[0] != '\0' && longest[strlen(longest) - 1] != '\n') {
+      putchar('\n');
+    }
   }
 
   return 0;
@@ -31,19 +34,25 @@ int main() {
 
 int custom_getline(char s[], int lim) {
   int c;
-  int i;
+  int i = 0;
+  int length = 0;
 
-  for (i = 0; i < lim - 1 && (c = getchar()) != EOF && c != '\n'; ++i) {
-    s[i] = c;
+  while ((c = getchar()) != EOF && c != '\n') {
+    if (i < lim - 1) {
+      s[i++] = c;
+    }
+    ++length;
   }
 
   if (c == '\n') {
-    s[i] = c;
-    ++i;
+    if (i < lim - 1) {
+      s[i++] = c;
+    }
+    ++length;
   }
 
   s[i] = '\0';
-  return i;
+  return length;
 }
 
 void copy(char to[], char from[]) {

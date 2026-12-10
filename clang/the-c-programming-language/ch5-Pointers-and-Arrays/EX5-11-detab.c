@@ -11,8 +11,6 @@ ch1-A-Tutorial-Introduction/EX1-21.c
 使他们接收一组作为参数的制表符停止位 如果启动程序时不带参数,
 则使用默认的制表符停止位设置
 
-TODO 过...
-
 */
 
 #define MAXLINE 100
@@ -115,7 +113,7 @@ int tabpos(int pos, char *tab) {
 
 void detab(char *tab) {
   int c;
-  int pos;
+  int pos = 1;
   while ((c = getchar()) != EOF) {
     if (c == '\t') {
       do

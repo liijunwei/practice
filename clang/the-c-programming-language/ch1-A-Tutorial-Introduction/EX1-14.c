@@ -4,12 +4,11 @@
 // page 17
 // 编写程序, 打印输入中各个字符出现频度的直方图
 
-// 好难懂(TODO)
-
 #define MAXHIST 15
 #define MAXCHAR 128
 
-int main() {
+// 先统计，再把每个频度按最大值等比缩放到最多 MAXHIST 颗星。
+int main(void) {
   int i;
   int c;
   int len;

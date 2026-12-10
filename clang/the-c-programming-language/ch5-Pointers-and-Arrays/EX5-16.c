@@ -5,7 +5,7 @@ page 105
 该选项表明 只对字母/数字/和空格进行比较
 要保证该选项可以和-f组合在一起使用
 
-TODO 没懂...
+-d 在比较前跳过非字母、非数字和非空格字符；-f 再统一大小写。
 */
 
 #include <ctype.h>
@@ -23,8 +23,10 @@ TODO 没懂...
 #define DIR 8     /* dir order                        */
 #define LINES 100 /* max number of lines to be sorted */
 
-int charcmp(char *, char *);
-void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *));
+int stringcmp(const void *, const void *);
+int charcmp(const void *, const void *);
+void custom_qsort(void *v[], int left, int right,
+                  int (*comp)(const void *, const void *));
 void printlines(char *lineptr[], int nlines, int order);
 
 static char option = 0;
@@ -69,13 +71,11 @@ int main(int argc, char const *argv[]) {
   if (argc) {
     printf("Usage: sort -dfnr\n");
   } else {
-    if ((nlines = readlines(lineptr, LINES)) > 0) {
+    if ((nlines = readlines(lineptr, LINES)) >= 0) {
       if (option & NUMERIC) {
-        custom_qsort((void **)lineptr, 0, nlines - 1,
-                     (int (*)(void *, void *))numcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, numcmp);
       } else {
-        custom_qsort((void **)lineptr, 0, nlines - 1,
-                     (int (*)(void *, void *))strcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, charcmp);
       }
 
       printlines(lineptr, nlines, option & DECR);
@@ -105,7 +105,13 @@ void printlines(char *lineptr[], int nlines, int decr) {
 /* return < 0 if s < t  */
 /* return   0 if s == t */
 /* return > 0 if s > t  */
-int charcmp(char *s, char *t) {
+int stringcmp(const void *s1, const void *s2) {
+  return strcmp(s1, s2);
+}
+
+int charcmp(const void *v1, const void *v2) {
+  const char *s = v1;
+  const char *t = v2;
   char a;
   char b;
 
@@ -119,7 +125,7 @@ int charcmp(char *s, char *t) {
       }
 
       while (!isalnum(*t) && *t != ' ' && *t != '\0') {
-        s++;
+        t++;
       }
     }
 
@@ -142,7 +148,8 @@ void swap(void *v[], int i, int j) {
   v[j] = temp;
 }
 
-void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *)) {
+void custom_qsort(void *v[], int left, int right,
+                  int (*comp)(const void *, const void *)) {
   int i;
   int last;
 

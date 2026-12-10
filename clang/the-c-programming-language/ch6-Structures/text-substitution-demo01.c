@@ -33,9 +33,9 @@ struct nlist *lookup(char *s);
 
 static struct nlist *hashtable[HASHSIZE]; /* 指针表/指针的数组 */
 struct nlist *install(char *name, char *defn);
-void hashtable_dump();
+void hashtable_dump(void);
 
-int main(int argc, char const *argv[]) {
+int main(void) {
   assert(lookup("date") == NULL);
   assert(lookup("age") == NULL);
 
@@ -79,30 +79,39 @@ struct nlist *lookup(char *s) {
 /* 将(name, defn) 加入到hashtable中 */
 struct nlist *install(char *name, char *defn) {
   struct nlist *np;
+  char *defn_copy;
   unsigned int hashval;
 
   if ((np = lookup(name)) == NULL) {
     np = (struct nlist *)malloc(sizeof(*np));
-    if (np == NULL || (np->name = strdup(name)) == NULL) { /* TODO 什么意思? */
+    if (np == NULL) {
+      return NULL;
+    }
+
+    if ((np->name = strdup(name)) == NULL ||
+        (np->defn = strdup(defn)) == NULL) {
+      free(np->name);
+      free(np);
       return NULL;
     }
 
     hashval = hash(name);
     np->next = hashtable[hashval];
     hashtable[hashval] = np;
-  } else {
-    /* 释放前一个defn */
-    free((void *)np->defn);
+    return np;
   }
 
-  if ((np->defn = strdup(defn)) == NULL) {
+  if ((defn_copy = strdup(defn)) == NULL) {
     return NULL;
+  } else {
+    free(np->defn);
+    np->defn = defn_copy;
   }
 
   return np;
 }
 
-void hashtable_dump() {
+void hashtable_dump(void) {
   printf("hashtable_dump:\n");
   printf("=====================\n");
 

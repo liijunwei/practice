@@ -3,7 +3,7 @@ page 109
 
 修改dcl程序, 使它能够处理输入中的错误
 
-TODO 没懂
+错误恢复的关键是保留当前记号，避免解析器在报错后丢失已经读到的字符然后卡住。
 */
 
 #include <ctype.h>
@@ -14,14 +14,14 @@ TODO 没懂
 
 #define MAXTOKEN 100
 
-enum { NAME, PARENS, BRACKETS };
+enum { NAME, PARENS, BRACKETS, ERROR };
 
 enum { NO, YES };
 
-void dcl();
-void dirdcl();
+void dcl(void);
+void dirdcl(void);
 void errmsg(char *msg);
-int gettoken();
+int gettoken(void);
 int tokentype;           /* 最后一个记号的类型    */
 char token[MAXTOKEN];    /* 最后一个记号字符串    */
 char name[MAXTOKEN];     /* 标识符名              */
@@ -29,9 +29,10 @@ char datatype[MAXTOKEN]; /* 数据类型为char/int 等 */
 char out[1000];          /* 输出串                */
 int prevtoken;
 
-int main(int argc, char const *argv[]) {
+int main(void) {
   while (gettoken() != EOF) { /* 该行的第一个记号是数据类型 */
     strcpy(datatype, token);
+    name[0] = '\0';
     out[0] = '\0';
     dcl();
 
@@ -46,7 +47,7 @@ int main(int argc, char const *argv[]) {
 }
 
 // parse a declarator
-void dcl() {
+void dcl(void) {
   int ns;
   for (ns = 0; gettoken() == '*';) {
     ns++;
@@ -61,7 +62,7 @@ void dcl() {
 }
 
 // parse a direct declration
-void dirdcl() {
+void dirdcl(void) {
   int type;
 
   if (tokentype == '(') {
@@ -93,9 +94,10 @@ void errmsg(char *msg) {
 }
 
 /* 跳过空格和制表符 */
-int gettoken() {
+int gettoken(void) {
   int c;
   char *p = token;
+  char *end = token + MAXTOKEN - 1;
 
   if (prevtoken == YES) {
     prevtoken = NO;
@@ -115,10 +117,23 @@ int gettoken() {
       return tokentype = '(';
     }
   } else if (c == '[') {
-    for (*p++ = c; (*p++ = getch()) != ']';) {
-      ;
+    *p++ = c;
+    while ((c = getch()) != EOF && c != ']') {
+      if (p >= end) {
+        break;
+      }
+      *p++ = c;
     }
 
+    if (c != ']') {
+      if (c != EOF) {
+        ungetch(c);
+      }
+      *p = '\0';
+      return tokentype = ERROR;
+    }
+
+    *p++ = c;
     *p = '\0';
     return tokentype = BRACKETS;
   } else if (isalpha(c)) {

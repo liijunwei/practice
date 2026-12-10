@@ -22,15 +22,13 @@ enum { NAME, PARENS, BRACKETS };
 
 enum { NO, YES };
 
-void dcl();
-void dirdcl();
-void parmdcl();
-void dclspec();
-int typespec();
-int typeequal();
-int compare(char **, char **);
+void dcl(void);
+void dirdcl(void);
+void parmdcl(void);
+void dclspec(void);
+int isdeclspec(void);
 void errmsg(char *msg);
-int gettoken();
+int gettoken(void);
 int tokentype;           /* 最后一个记号的类型    */
 char token[MAXTOKEN];    /* 最后一个记号字符串    */
 char name[MAXTOKEN];     /* 标识符名              */
@@ -39,9 +37,17 @@ char out[1000];          /* 输出串                */
 int prevtoken;
 
 // bash ch5-Pointers-and-Arrays/EX5-20-test.sh
-int main(int argc, char const *argv[]) {
+int main(void) {
   while (gettoken() != EOF) { /* 该行的第一个记号是数据类型 */
     strcpy(datatype, token);
+
+    while (gettoken() == NAME && isdeclspec() == YES) {
+      strcat(datatype, " ");
+      strcat(datatype, token);
+    }
+
+    prevtoken = YES;
+    name[0] = '\0';
     out[0] = '\0';
     dcl();
 
@@ -56,7 +62,7 @@ int main(int argc, char const *argv[]) {
 }
 
 // parse a declarator
-void dcl() {
+void dcl(void) {
   int ns;
   for (ns = 0; gettoken() == '*';) {
     ns++;
@@ -71,7 +77,7 @@ void dcl() {
 }
 
 // parse a direct declration
-void dirdcl() {
+void dirdcl(void) {
   int type;
 
   if (tokentype == '(') {
@@ -102,7 +108,7 @@ void dirdcl() {
   }
 }
 
-void parmdcl() {
+void parmdcl(void) {
   do {
     dclspec();
   } while (tokentype != ')');
@@ -112,7 +118,7 @@ void parmdcl() {
   }
 }
 
-void dclspec() {
+void dclspec(void) {
   char temp[MAXTOKEN];
   temp[0] = '\0';
   gettoken();
@@ -121,18 +127,14 @@ void dclspec() {
     if (tokentype != NAME) {
       prevtoken = YES;
       dcl();
-    } else if (typespec() == YES) {
-      strcat(temp, " ");
-      strcat(temp, token);
-      gettoken();
-    } else if (typeequal() == YES) {
+    } else if (isdeclspec() == YES) {
       strcat(temp, " ");
       strcat(temp, token);
       gettoken();
     } else {
       errmsg("unknown type in parameter list\n");
     }
-  } while (tokentype != ',' && tokentype != ')'); // TODO
+  } while (tokentype != ',' && tokentype != ')');
 
   strcat(out, temp);
   if (tokentype == ',') {
@@ -140,31 +142,22 @@ void dclspec() {
   }
 }
 
-int typespec() {
-  static char *types[] = {"char", "int", "void"};
+int isdeclspec(void) {
+  static char *specifiers[] = {
+      "auto",     "char",     "const",    "double",   "extern",
+      "float",    "int",      "long",     "register", "short",
+      "signed",   "static",   "typedef",  "unsigned", "void",
+      "volatile",
+  };
+  size_t i;
 
-  char *pt = token;
-  if (bsearch(&pt, types, sizeof(types) / sizeof(char *), sizeof(char *),
-              compare) == NULL) {
-    return NO;
-  } else {
-    return YES;
+  for (i = 0; i < sizeof(specifiers) / sizeof(specifiers[0]); i++) {
+    if (strcmp(token, specifiers[i]) == 0) {
+      return YES;
+    }
   }
+  return NO;
 }
-
-int typeequal() {
-  static char *typeq[] = {"const", "volatile"};
-
-  char *pt = token;
-  if (bsearch(&pt, typeq, sizeof(typeq) / sizeof(char *), sizeof(char *),
-              compare) == NULL) {
-    return NO;
-  } else {
-    return YES;
-  }
-}
-
-int compare(char **s, char **t) { return strcmp(*s, *t); }
 
 // print error message and indicate avail token
 void errmsg(char *msg) {
@@ -173,7 +166,7 @@ void errmsg(char *msg) {
 }
 
 /* 跳过空格和制表符 */
-int gettoken() {
+int gettoken(void) {
   int c;
   char *p = token;
 

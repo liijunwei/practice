@@ -7,9 +7,10 @@ page 68
 以上介绍的getch和ungetch函数不能正确地处理压回的EOF
 考虑压回EOF时应该如何处理, 请实现你的设计方案
 
-TODO 没看懂...
-
 */
+
+#include <assert.h>
+#include <string.h>
 
 #define BUFSIZE 100
 int buf[BUFSIZE]; // char buf[BUFSIZE] -> int buf[BUFSIZE]
@@ -25,24 +26,25 @@ void ungetch(int c) {
   }
 }
 
-int main(int argc, char const *argv[]) {
-  ungetch('h');
-  ungetch('e');
-  ungetch('l');
-  ungetch('l');
-  ungetch('o');
-  ungetch(' ');
-  ungetch('l');
-  ungetch('j');
-  ungetch('w');
-  ungetch(EOF);
-
+int main(void) {
+  const char text[] = "hello";
+  int i;
   int c;
 
-  while (bufp > 0) {
-    c = getch();
-    putchar(c);
+  // int 缓冲区可以原样保存 EOF(-1)，不会和某个合法字符编码混淆。
+  for (i = (int)strlen(text); i > 0; i--) {
+    ungetch(text[i - 1]);
   }
+
+  while (bufp > 0) {
+    putchar(getch());
+  }
+  putchar('\n');
+
+  ungetch(EOF);
+  c = getch();
+  assert(c == EOF);
+  assert(bufp == 0);
 
   return 0;
 }

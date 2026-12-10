@@ -7,8 +7,6 @@
 要保证程序能够智能地处理输入行很长以及在指定的列前没有空格或制表符的情况
 */
 
-// TODO 如何验证程序的正确性
-
 #define MAXCOL 10 // maximum column of input
 #define TABING 8  // tab increment size
 
@@ -16,7 +14,6 @@
 test use sentence:
 --------------------
 today is a wonderful day isn't it?
-TODO 输出很怪, 没看明白...
 */
 
 /*
@@ -45,7 +42,7 @@ int newpos(int pos);
 void print_line(int pos);
 
 // fold long input lines into two or more shorter lines
-int main() {
+int main(void) {
   int c;
   int pos = 0; // position in the line
 
@@ -57,11 +54,15 @@ int main() {
     } else if (c == '\n') {
       print_line(pos); // print current input line
       pos = 0;
-    } else if (++pos > MAXCOL) {
+    } else if (++pos >= MAXCOL) {
       pos = find_blank(pos);
       print_line(pos);
       pos = newpos(pos);
     }
+  }
+
+  if (pos > 0) {
+    print_line(pos);
   }
 
   return 0;
@@ -84,15 +85,11 @@ int exptab(int pos) {
 
 // find blank's position
 int find_blank(int pos) {
-  while (pos > 0 && line[pos] != ' ') {
+  while (pos > 0 && line[pos - 1] != ' ') {
     --pos;
   }
 
-  if (pos == 0) { // no blank in the line?
-    return MAXCOL;
-  } else {          // at least one blank
-    return pos + 1; // position after the blank
-  }
+  return pos == 0 ? MAXCOL : pos;
 }
 
 // rearrange line with new position

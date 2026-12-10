@@ -9,7 +9,6 @@ page 92
 
 */
 
-// TODO 没看懂...
 int strend_v1(char *s, char *t) {
   char *begin_s = s;
   char *begin_t = t;
@@ -56,7 +55,7 @@ int strend_v2(char *s, char *t) {
   return 1;
 }
 
-int main(int argc, char const *argv[]) {
+int main(void) {
 
   char str[100] = "Hello";
 

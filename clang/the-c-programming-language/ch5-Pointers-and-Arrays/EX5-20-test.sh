@@ -1,29 +1,35 @@
 #!/bin/bash
 
-set -e
+set -euo pipefail
+
+binary=".EX5-20-test"
+trap 'rm -f "$binary"' EXIT
+
+gcc -Wall -Wextra -pedantic ch5-Pointers-and-Arrays/EX5-20.c -o "$binary"
 
 check() {
-  command=$1
-  actual=$(eval $1)
-  expected=$2
+  local declaration=$1
+  local expected=$2
+  local actual
+
+  actual=$(printf '%s\n' "$declaration" | "./$binary")
 
   if [ "$actual" == "$expected" ]; then
-    echo "$command # ok"
+    echo "$declaration # ok"
   else
-    echo "$command # not ok"
+    echo "$declaration # not ok: expected '$expected', got '$actual'" >&2
+    return 1
   fi
 }
 
-gcc ch5-Pointers-and-Arrays/EX5-20.c
-echo
+check 'int (*daytab)[13]' 'daytab:  pointer to array[13] of int'
+check 'int *daytab[13]' 'daytab:  array[13] of pointer to int'
+check 'void *comp()' 'comp:  function returning pointer to void'
+check 'void (*comp)()' 'comp:  pointer to function returning void'
+check 'char (*(*x())[])()' 'x:  function returning pointer to array[] of pointer to function returning char'
+check 'char (*(*x[3])())[5]' 'x:  array[3] of pointer to function returning pointer to array[5] of char'
+check 'void *(*comp)(int *, char *, int (*fnc)())' 'comp:  pointer to function expecting pointer to int, pointer to char, pointer to function returning int and returning pointer to void'
+check 'const char *p' 'p:  pointer to const char'
+check 'static char demo' 'demo:  static char'
 
-check 'echo "int (*daytab)[13]"    | ./a.out' 'daytab:  pointer to array[13] of int'
-check 'echo "int *daytab[13]"      | ./a.out' 'daytab:  array[13] of pointer to int'
-check 'echo "void *comp()"         | ./a.out' 'comp:  function returning pointer to void'
-check 'echo "void (*comp)()"       | ./a.out' 'comp:  pointer to function returning void'
-check 'echo "char (*(*x())[])()"   | ./a.out' 'x:  function returning pointer to array[] of pointer to function returning char'
-check 'echo "char (*(*x[3])())[5]" | ./a.out' 'x:  array[3] of pointer to function returning pointer to array[5] of char'
-
-check 'echo "void *(*comp)(int *, char *, int (*fnc)())" | ./a.out' 'comp:  pointer to function expecting pointer to int, pointer to char, pointer to function returning int and returning pointer to void'
-
-check 'echo "static char demo" | ./a.out' 'TODO'
+echo "ok"

@@ -21,7 +21,7 @@ ref:
 int sp = 0;         // 下一个空闲栈的位置
 double val[MAXVAL]; // 值栈
 
-// TODO not clear...
+// scanf 每次只取一个字符；lastc 保存已经读到、但本次还没处理的一个字符。
 /* get next operator or numeric operend */
 int getop(char s[]) {
   char c;
@@ -93,7 +93,7 @@ double pop(void) {
 
 #define MAXOP 100
 
-int main(int argc, char const *argv[]) {
+int main(void) {
   int type;
   double op2;
   char s[MAXOP];

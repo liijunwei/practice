@@ -4,7 +4,8 @@ page 157
 ch8-The-UNIX-System-Interface/fopen-demo01.c
 用字段代替显式的按位操作, 重写fopen和_fillbuf函数; 比较相应代码的程度和执行速度
 
-TODO unclear
+位字段把每个状态拆成独立的 1-bit 成员，读写时不再手工组合 _READ/_WRITE 掩码。
+代价是具体布局由编译器决定，而位运算版本的掩码是显式且可移植的。
 */
 
 #include <fcntl.h>
@@ -49,8 +50,8 @@ enum _flags {
 int _fillbuf(FILE *fp);
 int _flushbuf(int a, FILE *fp);
 
-#define feof(p) (((p)->flag & _EOF) != 0)
-#define ferror(p) (((p)->flag & _ERR) != 0)
+#define feof(p) ((p)->flag.is_eof != 0)
+#define ferror(p) ((p)->flag.is_err != 0)
 #define fileno(p) ((p)->fd)
 
 #define getc(p) (--(p)->cnt >= 0 ? (unsigned char)*(p)->ptr++ : _fillbuf(p))
@@ -213,19 +214,19 @@ int fclose(FILE *fp) {
   int rc;
 
   if ((rc = fflush(fp)) != EOF) {
+    close(fp->fd);
     free(fp->base);
     fp->ptr = NULL;
     fp->cnt = 0;
     fp->base = NULL;
-    fp->flag.is_read = 1;
-    fp->flag.is_write = 1;
+    fp->flag = (struct flag_field){0};
   }
 
   return rc;
 }
 
 // run ch8-The-UNIX-System-Interface/EX8-02.c
-int main(int argc, char const *argv[]) {
+int main(void) {
   FILE *fp;
   fp = custom_fopen("./ch8-The-UNIX-System-Interface/EX8-02.c", "r");
 
@@ -236,6 +237,7 @@ int main(int argc, char const *argv[]) {
   }
 
   fclose(fp);
+  fflush(stdout);
 
   return 0;
 }

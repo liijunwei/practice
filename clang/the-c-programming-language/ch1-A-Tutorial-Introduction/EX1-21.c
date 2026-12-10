@@ -13,14 +13,12 @@
 
 */
 
-// TODO 暂时不求甚解...
-
 #define TABING 8       // tab increment size
 #define CHAR_BLANK '_' // ' '
 #define CHAR_TAB '*'   // '\t'
 
 // replace strings of blanks with tabs and blanks
-int main() {
+int main(void) {
   int c;
   int nb = 0; // number of blanks necessary
   int nt = 0; // number of tabs necessary

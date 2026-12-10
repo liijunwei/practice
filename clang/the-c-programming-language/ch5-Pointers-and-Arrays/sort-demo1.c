@@ -15,7 +15,7 @@ void qsort(char *lineptr[], int left, int right);
 
 // gcc -g ch5-Pointers-and-Arrays/sort-demo1.c && cat
 // ch5-Pointers-and-Arrays/sample-input.md | ./a.out 对输入的文本行进行排序
-int main(int argc, char const *argv[]) {
+int main(void) {
   int nlines;
 
   if ((nlines = readlines(lineptr, MAXLINES)) >= 0) {
@@ -79,8 +79,10 @@ int readlines(char *lineptr[], int maxlines) {
     if (nlines >= maxlines || (p = alloc(len)) == NULL) {
       return -1;
     } else {
-      line[len - 1] = '\0'; // 把 '\n' 替换为 '\0'
-      strcpy(p, line);      // char* strcpy( char* dest, const char* src );
+      if (line[len - 1] == '\n') {
+        line[len - 1] = '\0';
+      }
+      strcpy(p, line);
       lineptr[nlines++] = p;
     }
   }
@@ -102,7 +104,7 @@ void swap(char *v[], int i, int j) {
   v[j] = temp;
 }
 
-// TODO not clear
+// 先以首元素为枢轴分区，再递归排序左右两段。
 void qsort(char *v[], int left, int right) {
   int i;
   int last;

@@ -3,8 +3,6 @@ page 107
 
 根据声明符的语法对声明进行分析
 
-TODO 补充注释
-
 测试方法:
 page 105
 bash ch5-Pointers-and-Arrays/dcl-demo-test.sh
@@ -21,9 +19,9 @@ bash ch5-Pointers-and-Arrays/dcl-demo-test.sh
 
 enum { NAME, PARENS, BRACKETS };
 
-void dcl();
-void dirdcl();
-int gettoken();
+void dcl(void);
+void dirdcl(void);
+int gettoken(void);
 int tokentype;           /* 最后一个记号的类型    */
 char token[MAXTOKEN];    /* 最后一个记号字符串    */
 char name[MAXTOKEN];     /* 标识符名              */
@@ -33,7 +31,7 @@ char out[1000];          /* 输出串                */
 /* 将声明转为文字描述 */
 /* 核心为两个函数: dcl和dirdcl */
 /* 递归下降语法分析 */
-int main(int argc, char const *argv[]) {
+int main(void) {
   while (gettoken() != EOF) { /* 该行的第一个记号是数据类型 */
     strcpy(datatype, token);
     out[0] = '\0';
@@ -50,7 +48,7 @@ int main(int argc, char const *argv[]) {
 }
 
 // dcl 和 dirdcl 相互递归调用
-void dcl() {
+void dcl(void) {
   int ns;
   for (ns = 0; gettoken() == '*';) {
     ns++;
@@ -64,7 +62,7 @@ void dcl() {
   }
 }
 
-void dirdcl() {
+void dirdcl(void) {
   int type;
 
   if (tokentype == '(') {
@@ -90,7 +88,7 @@ void dirdcl() {
 }
 
 /* 跳过空格和制表符 */
-int gettoken() {
+int gettoken(void) {
   int c;
   char *p = token;
 

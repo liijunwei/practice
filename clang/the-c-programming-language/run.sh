@@ -13,6 +13,6 @@ function run(){
 
   echo
   echo "-----------------"
-  echo "compile result: $exitcode_compile" # TODO add filename info
-  echo "execute result: $exitcode_execute" # TODO add filename info
+  echo "compile result ($filename): $exitcode_compile"
+  echo "execute result ($filename): $exitcode_execute"
 }

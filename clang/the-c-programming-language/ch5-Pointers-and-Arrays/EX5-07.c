@@ -7,13 +7,13 @@ page 95
 ch5-Pointers-and-Arrays/sort-demo.c
 
 重写函数readlines, 将输入的文本行存储到由main函数提供的一个数组中,
-而不是存储到调用alloc分配的存储空间中; 改函数的运行速度比改写之前快多少?
-
-TODO not clear
+而不是存储到调用alloc分配的存储空间中; 该函数的运行速度比改写之前快多少?
 
 */
 
 #define MAXLINES 5000 // 进行排序的最大文本行数
+#define MAXLEN 1000   // 每个输入行的最大长度
+#define MAXSTOR 5000  // 调用者提供的全部行存储空间
 
 char *lineptr[MAXLINES];
 int readlines(char *lineptr[], char *linestor, int maxlines);
@@ -22,9 +22,9 @@ void qsort(char *lineptr[], int left, int right);
 
 // gcc -g ch5-Pointers-and-Arrays/EX5-07.c && ./a.out <
 // ch5-Pointers-and-Arrays/sample-input.md 对输入的文本行进行排序
-int main(int argc, char const *argv[]) {
+int main(void) {
   int nlines;
-  char linestor[100];
+  char linestor[MAXSTOR];
 
   if ((nlines = readlines(lineptr, linestor, MAXLINES)) >= 0) {
     qsort(lineptr, 0, nlines - 1);
@@ -35,9 +35,6 @@ int main(int argc, char const *argv[]) {
     return 1;
   }
 }
-
-#define MAXLEN 1000  // 每个输入行的最大长度
-#define MAXSTOR 5000 // size of available storage space
 
 int custom_getline(char s[], int max) {
   int c;
@@ -71,8 +68,10 @@ int readlines(char *lineptr[], char *linestor, int maxlines) {
     if (nlines >= maxlines || (p + len > linestop)) {
       return -1;
     } else {
-      line[len - 1] = '\0'; // 把 '\n' 替换为 '\0'
-      strcpy(p, line);      // char* strcpy( char* dest, const char* src );
+      if (line[len - 1] == '\n') {
+        line[len - 1] = '\0';
+      }
+      strcpy(p, line);
       lineptr[nlines++] = p;
       p += len;
     }
@@ -95,7 +94,7 @@ void swap(char *v[], int i, int j) {
   v[j] = temp;
 }
 
-// TODO not clear
+// main 提供一块连续缓冲区，readlines 只返回其中各行的起始指针。
 void qsort(char *v[], int left, int right) {
   int i;
   int last;

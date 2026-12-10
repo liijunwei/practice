@@ -9,8 +9,6 @@ page 92
 例如: 函数strncpy(s, t, n)将t中最前n个字符复制到s中
 更详细的说明参见附录B
 
-TODO 反复写几次, 看明白
-
 */
 
 // 将t中最前n个字符复制到s中
@@ -34,6 +32,10 @@ void custom_strncat(char *s, char *t, int n) {
 // 将t中最前n个字符和s进行比较
 // compare at most n characters of t with s
 int custom_strncmp(char *s, char *t, int n) {
+  if (n == 0) {
+    return 0;
+  }
+
   for (; *s == *t; s++, t++) {
     if (*s == '\0' || --n <= 0) {
       return 0;
@@ -43,8 +45,8 @@ int custom_strncmp(char *s, char *t, int n) {
   return *s - *t;
 }
 
-int main(int argc, char const *argv[]) {
-  char sample1[100];
+int main(void) {
+  char sample1[100] = "";
 
   custom_strncpy(sample1, "Roses are red", 0);
   assert(strcmp(sample1, "") == 0);
@@ -74,6 +76,7 @@ int main(int argc, char const *argv[]) {
   assert(strcmp(sample4, "Roses are red Mud is fun") == 0);
 
   assert(custom_strncmp("ABCDEFG", "ABC", 0) == 0);
+  assert(custom_strncmp("A", "B", 0) == 0);
   assert(custom_strncmp("ABCDEFG", "ABC", 1) == 0);
   assert(custom_strncmp("ABCDEFG", "ABC", 2) == 0);
   assert(custom_strncmp("ABCDEFG", "ABC", 3) == 0);

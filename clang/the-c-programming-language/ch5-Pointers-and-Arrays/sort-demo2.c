@@ -18,10 +18,6 @@ page 102
 由于排序算法和比较/交换操作无关, 因此, 通过在排序算法中调用不同的比较和交换函数,
 便可以实现按照不同的标准排序
 
-TODO ch5-Pointers-and-Arrays/sort-demo2.c:42:83: warning: pointer type mismatch
-('int (*)(char *, char *)' and 'int (*)(const char *, const char *)')
-[-Wpointer-type-mismatch]
-
 */
 
 #define MAXLINES 5000 // 进行排序的最大文本行数
@@ -30,8 +26,9 @@ char *lineptr[MAXLINES];
 int readlines(char *lineptr[], int nlines);
 void printlines(char *lineptr[], int nlines);
 void custom_qsort(void *lineptr[], int left, int right,
-                  int (*comp)(void *, void *));
-int numcmp(char *s1, char *s2);
+                  int (*comp)(const void *, const void *));
+int stringcmp(const void *s1, const void *s2);
+int numcmp(const void *s1, const void *s2);
 
 // gcc -g ch5-Pointers-and-Arrays/sort-demo2.c && cat
 // ch5-Pointers-and-Arrays/sample-input.md | ./a.out gcc -g
@@ -47,7 +44,7 @@ int main(int argc, char const *argv[]) {
 
   if ((nlines = readlines(lineptr, MAXLINES)) >= 0) {
     custom_qsort((void **)lineptr, 0, nlines - 1,
-                 (int (*)(void *, void *))(numeric ? numcmp : strcmp));
+                 numeric ? numcmp : stringcmp);
     printlines(lineptr, nlines);
     return 0;
   } else {
@@ -111,9 +108,9 @@ void swap(void *v[], int i, int j) {
   v[j] = temp;
 }
 
-// TODO not clear
 // 以递增顺序对v[left]...v[right]进行排序
-void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *)) {
+void custom_qsort(void *v[], int left, int right,
+                  int (*comp)(const void *, const void *)) {
   int i;
   int last;
 
@@ -135,7 +132,11 @@ void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *)) {
   custom_qsort(v, last + 1, right, comp);
 }
 
-int numcmp(char *s1, char *s2) {
+int stringcmp(const void *s1, const void *s2) {
+  return strcmp(s1, s2);
+}
+
+int numcmp(const void *s1, const void *s2) {
   double v1;
   double v2;
 

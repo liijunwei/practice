@@ -1,29 +1,32 @@
 #!/bin/bash
 
-gcc -o wordsort ch6-Structures/EX6-02.c
+set -euo pipefail
 
-echo "./wordsort(default 6)"
-cat ch6-Structures/EX6-02.c | ./wordsort
-echo
+binary=".EX6-02-test"
+trap 'rm -f "$binary" .EX6-02-actual .EX6-02-expected' EXIT
 
-echo "./wordsort -3"
-cat ch6-Structures/EX6-02.c | ./wordsort -3
-echo
+gcc -Wall -Wextra -pedantic ch6-Structures/EX6-02.c -o "$binary"
 
-echo "./wordsort -4"
-cat ch6-Structures/EX6-02.c | ./wordsort -4
-echo
+input=(
+  'int alpha_one;'
+  'int alpha_two;'
+  'int alpha;'
+  'int alphabet;'
+  'int beta_node;'
+  'int beta_note;'
+  'char *text = "alpha_string beta_string";'
+  '/* alpha_comment beta_comment */'
+)
 
-echo "./wordsort -8"
-cat ch6-Structures/EX6-02.c | ./wordsort -8
-echo
+expected=(
+  'alpha_one'
+  'alpha_two'
+  'beta_node'
+  'beta_note'
+)
 
-echo "./wordsort -9"
-cat ch6-Structures/EX6-02.c | ./wordsort -9
-echo
+printf '%s\n' "${input[@]}" | "./$binary" > .EX6-02-actual
+printf '%s\n' "${expected[@]}" > .EX6-02-expected
+diff -u .EX6-02-expected .EX6-02-actual
 
-echo "./wordsort -10"
-cat ch6-Structures/EX6-02.c | ./wordsort -10
-echo
-
-rm wordsort
+echo "ok"

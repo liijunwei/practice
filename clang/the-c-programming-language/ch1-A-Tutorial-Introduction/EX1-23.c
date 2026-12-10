@@ -8,16 +8,13 @@
 在C语言程序中，注释不允许嵌套
 */
 
-// TODO 有问题: 去不掉以 "// " 开头的注释
-
 void rcomment(int c);
 void in_comment(void);
 void echo_quote(int c);
 
 // remove all comments from a valid c program
-int main() {
+int main(void) {
   int c;
-  int d;
   while ((c = getchar()) != EOF) {
     rcomment(c);
   }
@@ -35,11 +32,17 @@ void rcomment(int c) {
     if ((d = getchar()) == '*') {
       in_comment(); // beginning of comment
     } else if (d == '/') {
-      putchar(c);  // another slash
-      rcomment(d); // recursively ... ?
+      while ((d = getchar()) != '\n' && d != EOF) {
+        ;
+      }
+      if (d == '\n') {
+        putchar(d);
+      }
     } else {
       putchar(c); // not a comment
-      putchar(d);
+      if (d != EOF) {
+        putchar(d);
+      }
     }
   } else if (c == '\'' || c == '"') {
     echo_quote(c); // quote begins
@@ -50,10 +53,14 @@ void rcomment(int c) {
 
 // inside of a valid comment
 void in_comment(void) {
-  int c = getchar(); // prev character
-  int d = getchar(); // curr character
+  int c;
+  int d;
 
-  while (c != '*' || d != '/') { // search for end
+  if ((c = getchar()) == EOF || (d = getchar()) == EOF) {
+    return;
+  }
+
+  while ((c != '*' || d != '/') && d != EOF) { // search for end
     c = d;
     d = getchar();
   }
@@ -64,12 +71,17 @@ void echo_quote(int c) {
   int d;
 
   putchar(c);
-  while ((d = getchar()) != c) { // search for end
+  while ((d = getchar()) != c && d != EOF) { // search for end
     putchar(d);
     if (d == '\\') {
-      putchar(getchar()); // ignore escape seq
+      if ((d = getchar()) == EOF) {
+        return;
+      }
+      putchar(d); // ignore escape seq
     }
   }
 
-  putchar(d);
+  if (d != EOF) {
+    putchar(d);
+  }
 }

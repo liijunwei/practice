@@ -14,9 +14,9 @@ static char daytab[2][13] = {
 
 int day_of_year(int year, int month, int day) {
   char *p;
-  int leap = year % 4 && year % 100 != 0 || year % 400;
+  int leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 
-  if (month < 1 || month > 12) {
+  if (year < 1 || month < 1 || month > 12) {
     return -1;
   }
 
@@ -36,9 +36,9 @@ int day_of_year(int year, int month, int day) {
 
 void month_day(int year, int yearday, int *pmonth, int *pday) {
   char *p;
-  int leap = year % 4 && year % 100 != 0 || year % 400;
+  int leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 
-  if (year < 1) {
+  if (year < 1 || yearday < 1 || yearday > (leap ? 366 : 365)) {
     *pmonth = -1;
     *pday = -1;
     return;
@@ -51,26 +51,24 @@ void month_day(int year, int yearday, int *pmonth, int *pday) {
 
   int month = p - *(daytab + leap);
 
-  if (month > 12 && yearday > daytab[leap][12]) { // TODO not clear
-    *pmonth = -1;
-    *pday = -1;
-  } else {
-    *pmonth = month;
-    *pday = yearday;
-  }
+  *pmonth = month;
+  *pday = yearday;
 }
 
-int main(int argc, char const *argv[]) {
+int main(void) {
 
   assert(day_of_year(2022, 1, 1) == 1);
   assert(day_of_year(2022, 1, 19) == 19);
-  assert(day_of_year(2021, 12, 30) == 365);
+  assert(day_of_year(2021, 12, 30) == 364);
+  assert(day_of_year(2021, 12, 31) == 365);
 
   assert(day_of_year(2021, 13, 30) == -1);
   assert(day_of_year(2021, 12, 32) == -1);
   assert(day_of_year(2021, 12, 0) == -1);
   assert(day_of_year(2021, 12, -999) == -1);
   assert(day_of_year(2021, 12, 999) == -1);
+  assert(day_of_year(2020, 2, 29) == 60);
+  assert(day_of_year(2021, 2, 29) == -1);
 
   int month;
   int day;
@@ -88,6 +86,18 @@ int main(int argc, char const *argv[]) {
   assert(day == -1);
 
   month_day(2022, 999, &month, &day);
+  assert(month == -1);
+  assert(day == -1);
+
+  month_day(2020, 60, &month, &day);
+  assert(month == 2);
+  assert(day == 29);
+
+  month_day(2020, 367, &month, &day);
+  assert(month == -1);
+  assert(day == -1);
+
+  month_day(2021, 366, &month, &day);
   assert(month == -1);
   assert(day == -1);
 

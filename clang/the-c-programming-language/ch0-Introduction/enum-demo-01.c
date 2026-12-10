@@ -24,5 +24,9 @@ enum months {
   DEC,
 };
 
-// TODO
-int main() {}
+int main(void) {
+  printf("escapes: BELL=%d BACKSPACE=%d TAB=%d NEWLINE=%d VTAB=%d RETURN=%d\n",
+         BELL, BACKSPACE, TAB, NEWLINE, VTAB, RETURN);
+  printf("months: JAN=%d FEB=%d ... DEC=%d\n", JAN, FEB, DEC);
+  return 0;
+}

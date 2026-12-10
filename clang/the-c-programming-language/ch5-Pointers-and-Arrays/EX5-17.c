@@ -10,8 +10,6 @@ sort -dfnr [+pos1] [-pos2]
 程序将根据pos1和pos2之间的字符内容进行排序;
 如果pos1和pos2等于0, 表示以整个文本行作为排序码
 
-TODO 怎么测试?
-
 */
 
 #include <ctype.h>
@@ -20,7 +18,6 @@ TODO 怎么测试?
 #include <string.h>
 
 #include "../common-utils/getline.c"
-#include "../common-utils/numcmp.c"
 #include "../common-utils/print-error.c"
 #include "../common-utils/readlines.c"
 
@@ -31,8 +28,10 @@ TODO 怎么测试?
 
 #define LINES 100 /* -n max number of lines to be sorted */
 
-int charcmp(char *, char *);
-void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *));
+int charcmp(const void *, const void *);
+int numcmp(const void *, const void *);
+void custom_qsort(void *v[], int left, int right,
+                  int (*comp)(const void *, const void *));
 void printlines(char *lineptr[], int nlines, int order);
 void readargs(int argc, char const *argv[]);
 
@@ -50,18 +49,15 @@ int pos2 = 0; /* end just before pos2      */
 int main(int argc, char const *argv[]) {
   char *lineptr[LINES];
   int nlines;
-  int c;
   int rc = 0;
 
   readargs(argc, argv);
 
-  if ((nlines = readlines(lineptr, LINES)) > 0) {
+    if ((nlines = readlines(lineptr, LINES)) >= 0) {
     if (option & NUMERIC) {
-      custom_qsort((void **)lineptr, 0, nlines - 1,
-                   (int (*)(void *, void *))numcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, numcmp);
     } else {
-      custom_qsort((void **)lineptr, 0, nlines - 1,
-                   (int (*)(void *, void *))charcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, charcmp);
     }
 
     printlines(lineptr, nlines, option & DECR);
@@ -75,12 +71,15 @@ int main(int argc, char const *argv[]) {
 
 /* 负责分析排序程序的命令行选项 */
 void readargs(int argc, char const *argv[]) {
-  int c;
+  int i;
+  int j;
+  const char *arg;
 
-  while (--argc > 0 && (c = (*++argv)[0]) == '-' || c == '+') {
-    if (c == '-' && !isdigit(*(argv[0] + 1))) {
-      while ((c = *++argv[0]) > 0) {
-        switch (c) {
+  for (i = 1; i < argc; i++) {
+    arg = argv[i];
+    if (arg[0] == '-' && !isdigit((unsigned char)arg[1])) {
+      for (j = 1; arg[j] != '\0'; j++) {
+        switch (arg[j]) {
         case 'd':
           option |= DIR;
           break;
@@ -94,19 +93,21 @@ void readargs(int argc, char const *argv[]) {
           option |= DECR;
           break;
         default:
-          printf("Sort: illegal option %c\n", c);
+          printf("Sort: illegal option %c\n", arg[j]);
           error("Usage: sort -dfnr [+pos1] [-pos2]");
           break;
         }
       }
-    } else if (c == '-') {
-      pos2 = atoi(argv[0] + 1);
-    } else if ((pos1 = atoi(argv[0] + 1)) < 0) {
+    } else if (arg[0] == '-') {
+      pos2 = atoi(arg + 1);
+    } else if (arg[0] == '+' && (pos1 = atoi(arg + 1)) >= 0) {
+      ;
+    } else {
       error("Usage: sort -dfnr [+pos1] [-pos2]");
     }
   }
 
-  if (argc || pos1 > pos2) {
+  if (pos1 > pos2) {
     error("Usage: sort -dfnr [+pos1] [-pos2]");
   }
 }
@@ -128,12 +129,44 @@ void printlines(char *lineptr[], int nlines, int decr) {
 /* return < 0 if s < t  */
 /* return   0 if s == t */
 /* return > 0 if s > t  */
-int charcmp(char *s, char *t) {
+static void copy_field(const char *line, char field[]) {
+  const char *start = line;
+  const char *end;
+  int i;
+  int n = 0;
+
+  for (i = 0; i < pos1 && *start != '\0'; i++) {
+    start++;
+  }
+
+  end = start;
+  if (pos2 > pos1) {
+    for (i = 0; i < pos2 - pos1 && *end != '\0'; i++) {
+      end++;
+    }
+  } else {
+    end += strlen(end);
+  }
+
+  while (start < end && n < MAXLEN) {
+    field[n++] = *start++;
+  }
+  field[n] = '\0';
+}
+
+int charcmp(const void *v1, const void *v2) {
+  char left[MAXLEN + 1];
+  char right[MAXLEN + 1];
   char a;
   char b;
 
   int fold = (option & FOLD) ? 1 : 0;
   int dir = (option & DIR) ? 1 : 0;
+
+  copy_field(v1, left);
+  copy_field(v2, right);
+  const char *s = left;
+  const char *t = right;
 
   do {
     if (dir) {
@@ -142,13 +175,13 @@ int charcmp(char *s, char *t) {
       }
 
       while (!isalnum(*t) && *t != ' ' && *t != '\0') {
-        s++;
+        t++;
       }
     }
 
-    a = fold ? tolower(*s) : *s;
+    a = fold ? tolower((unsigned char)*s) : *s;
     s++;
-    b = fold ? tolower(*t) : *t;
+    b = fold ? tolower((unsigned char)*t) : *t;
     t++;
 
     if (a == b && a == '\0') {
@@ -159,13 +192,26 @@ int charcmp(char *s, char *t) {
   return a - b;
 }
 
+int numcmp(const void *v1, const void *v2) {
+  char left[MAXLEN + 1];
+  char right[MAXLEN + 1];
+
+  copy_field(v1, left);
+  copy_field(v2, right);
+
+  double a = atof(left);
+  double b = atof(right);
+  return (a > b) - (a < b);
+}
+
 void swap(void *v[], int i, int j) {
   void *temp = v[i];
   v[i] = v[j];
   v[j] = temp;
 }
 
-void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *)) {
+void custom_qsort(void *v[], int left, int right,
+                  int (*comp)(const void *, const void *)) {
   int i;
   int last;
 

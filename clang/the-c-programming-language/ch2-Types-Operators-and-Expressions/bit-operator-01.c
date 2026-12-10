@@ -5,7 +5,7 @@ page 39
 
 */
 
-int main(int argc, char const *argv[]) {
+int main(void) {
 
   // 77 -> 0100 1101
   // 45 -> 0010 1101
@@ -39,11 +39,12 @@ int main(int argc, char const *argv[]) {
   printf("%d\n", 16 >> 2);
   printf("%d\n", 16 >> 3);
 
-  printf("按位求反\n"); // TODO 没明白
-  printf("%d\n", ~1);   // 0000 0001
-  printf("%d\n", ~7);   // 0000 0111
-  printf("%d\n", ~16);  // 0001 0000
-  printf("%d\n", ~8);   // 0000 1000
+  printf("按位求反\n");
+  // 二补码中 ~x == -x - 1
+  printf("%d\n", ~1);  // -2
+  printf("%d\n", ~7);  // -8
+  printf("%d\n", ~16); // -17
+  printf("%d\n", ~8);  // -9
 
   return 0;
 }

@@ -4,7 +4,8 @@ page 157
 设计并编写函数 _flushbuf fflush 和 fclose
 ch8-The-UNIX-System-Interface/fopen-demo01.c
 
-TODO unclear
+_flushbuf 把缓冲区中的待写内容提交给文件描述符；
+fflush 重置缓冲区状态；fclose 在 fflush 成功后释放缓冲区并关闭该槽位。
 */
 
 #include <fcntl.h>
@@ -192,18 +193,19 @@ int fclose(FILE *fp) {
   int rc;
 
   if ((rc = fflush(fp)) != EOF) {
+    close(fp->fd);
     free(fp->base);
     fp->ptr = NULL;
     fp->cnt = 0;
     fp->base = NULL;
-    fp->flag &= (_READ | _WRITE);
+    fp->flag = 0;
   }
 
   return rc;
 }
 
 // run ch8-The-UNIX-System-Interface/EX8-03.c
-int main(int argc, char const *argv[]) {
+int main(void) {
   FILE *fp;
   fp = custom_fopen("./ch8-The-UNIX-System-Interface/EX8-03.c", "r");
 
@@ -214,6 +216,7 @@ int main(int argc, char const *argv[]) {
   }
 
   fclose(fp);
+  fflush(stdout);
 
   return 0;
 }

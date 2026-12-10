@@ -1,7 +1,13 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 #define MAXLEN 1000
 #define ALLOCSIZE 10000
 static char allocbuf[ALLOCSIZE];
 static char *allocp = allocbuf;
+
+int custom_getline(char s[], int max);
 
 // 返回指向n个字符的指针(ch5-Pointers-and-Arrays/allocbuf-afree-demo.c)
 char *alloc(int n) {
@@ -26,7 +32,9 @@ int readlines(char *lineptr[], int maxlines) {
     if (nlines >= maxlines || (p = alloc(len)) == NULL) {
       return -1;
     } else {
-      line[len - 1] = '\0'; /* replace '\n' with '\0' */
+      if (line[len - 1] == '\n') {
+        line[len - 1] = '\0';
+      }
       strcpy(p, line);      /* char* strcpy( char* dest, const char* src ); */
       lineptr[nlines++] = p;
     }

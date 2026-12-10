@@ -1,11 +1,20 @@
 #!/bin/bash
 
-git add .
+set -euo pipefail
 
-gcc -g ch7-Input-and-Output/EX7-02.c
+binary="/tmp/EX7-02-test"
+trap 'rm -f "$binary"' EXIT
 
-echo "non-graphic"
-echo 'this has a bell \a and a tab \t right here.' | ./a.out
+gcc -Wall -Wextra -Werror -pedantic ch7-Input-and-Output/EX7-02.c \
+  -o "$binary"
 
-echo "long"
-echo 'this is a really long line with no breaks that really needs to wrap at least a little bit.' | ./a.out
+actual=$(printf 'a\tb\n' | "$binary")
+expected='a \011 b \012 '
+actual=${actual%$'\n'}
+
+if [[ "$actual" != "$expected" ]]; then
+  printf 'expected: %q\nactual:   %q\n' "$expected" "$actual" >&2
+  exit 1
+fi
+
+echo "ok"

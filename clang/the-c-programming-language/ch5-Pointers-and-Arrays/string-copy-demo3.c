@@ -12,16 +12,13 @@ void custom_strcpy(char *s, const char *t) {
     ;
   }
 
-  // 可以进一步简化:
-  // TODO 没看懂 "表达式 和 \0 的比较是多余的,
-  // 因为只需要判断表达式的值是否为0即可" ???? while(*s++ = *t++){
-  //   ;
-  // }
+  // 赋值表达式的值就是赋进去的字符，而 '\0' 的值就是 0。
+  // 因此 while (*s++ = *t++) 也等价，且会在复制结束符后停止。
 }
 
-int main(int argc, char const *argv[]) {
-  char strbuf[100];
-  char *strptr = "99 bottles of oop";
+int main(void) {
+  char strbuf[100] = "";
+  const char *strptr = "99 bottles of oop";
 
   printf("strbuf(before): %s\n", strbuf);
 

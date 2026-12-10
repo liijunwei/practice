@@ -12,8 +12,9 @@ ch5-Pointers-and-Arrays/getint-demo.c
 getint函数会把符号视为数字0的有效表达式 修改该函数,将这种+ -
 符号重新协会到输入流中
 
-OK 还是不太明白 getch ungetch 输入流 "压回" 是什么意思...
-TODO 没明白为什么后面紧跟的不是数字的时候, 后面的数字被视为0
+getch 从输入流取一个字符，ungetch 把它放回去供下一次读取。
+旧实现先把 *pn 设为 0；符号后没有数字时循环不执行，却仍按成功返回，
+于是调用者把 pn 中的 0 当成了刚读到的整数。
 
 */
 
@@ -26,6 +27,10 @@ int getint(int *pn) {
 
   while (isspace(c = getch())) {
     ;
+  }
+
+  if (c == EOF) {
+    return EOF;
   }
 
   if (!isdigit(c) && c != EOF && c != '+' && c != '-') {
@@ -42,7 +47,7 @@ int getint(int *pn) {
       }
 
       ungetch(d); // push back sign char
-      return d;   // return sign char
+      return 0;
     }
   }
 
@@ -56,19 +61,23 @@ int getint(int *pn) {
     ungetch(c);
   }
 
-  return c;
+  return 1;
 }
 
-int main(int argc, char const *argv[]) {
+int main(void) {
   int n;
+  int status;
   int array[ARR_SIZE];
 
   for (n = 0; n < ARR_SIZE; n++) {
     array[n] = 0;
   }
 
-  for (n = 0; n < ARR_SIZE && getint(&array[n]) != EOF; n++) {
-    ;
+  for (n = 0; n < ARR_SIZE; n++) {
+    status = getint(&array[n]);
+    if (status != 1) {
+      break;
+    }
   }
   print_int_array(array, ARR_SIZE);
 

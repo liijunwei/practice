@@ -75,6 +75,7 @@ void mathfunc(char s[]) {
 int getop(char s[]) {
   int i;
   int c;
+  int first;
 
   while ((s[0] = c = getch()) == ' ' || c == '\t') {
     ;
@@ -84,6 +85,7 @@ int getop(char s[]) {
   i = 0;
 
   if (islower(c)) {
+    first = c;
     while (islower(s[++i] = c = getch())) {
       ;
     }
@@ -96,7 +98,7 @@ int getop(char s[]) {
     if (strlen(s) > 1) {
       return NAME;
     } else {
-      return c;
+      return first;
     }
   }
 
@@ -141,12 +143,12 @@ Result: 20
 
 */
 
-int main(int argc, char const *argv[]) {
+int main(void) {
   int type;
   int i;
   int var = 0;
   double op2;
-  double v;
+  double v = 0.0;
   double variable[26];
   char s[MAXOP];
 
@@ -201,9 +203,6 @@ int main(int argc, char const *argv[]) {
       printf("Result:\t%.8g\n", v);
       break;
     default:
-      printf("type: %c\n", type);
-
-      // TODO Error: unknown command v
       if (type >= 'A' && type <= 'Z') {
         push(variable[type - 'A']);
         printf("variable[%d] %f\n", (type - 'A'), (variable[type - 'A']));

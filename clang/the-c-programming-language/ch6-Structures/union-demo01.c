@@ -1,7 +1,6 @@
 /*
 page 129
 
-TODO
 第8章的存储分配程序将说明如何使用联合来强制一个变量在特定类型的存储边界上对齐
 
 */
@@ -27,4 +26,19 @@ struct {
   } u;
 } systab[NSYM];
 
-int main(int argc, char const *argv[]) { return 0; }
+int main(void) {
+  union u_tag value;
+
+  value.ival = 42;
+  printf("as int:   %d\n", value.ival);
+
+  value.fval = 3.5f;
+  printf("as float: %.1f\n", value.fval);
+
+  value.svar = "union";
+  printf("as string: %s\n", value.svar);
+
+  // 所有成员共享同一地址，联合的大小和对齐满足最大的成员。
+  printf("union size: %zu\n", sizeof(value));
+  return 0;
+}

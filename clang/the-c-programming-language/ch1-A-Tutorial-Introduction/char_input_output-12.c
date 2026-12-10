@@ -9,8 +9,9 @@
 // 将输入复制到输出, 并将其中 的制表符替换为 \t, 回退符替换为 \b, 反斜杠替换为 \\
 // 这样就可以将制表符和回退符以可见的形式显示出来
 
-// TODO 为什么 backspace 不能正常打印?
-int main() {
+// 终端通常先做行编辑，Backspace 会在程序收到字符前删除光标；
+// 使用管道输入或先按 Ctrl-V，程序才能读到字面量 '\b'。
+int main(void) {
   int c;
   printf("please enter chars, `ctrl+d` to exit\n");
 

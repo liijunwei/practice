@@ -5,8 +5,7 @@ page 127
 编写一个适合C语言程序使用的#define处理器的简单版本(即无参数的情况)
 你会发现getch和ungetch函数非常有用
 
-TODO 没看懂, 怎么测试呢
-
+#define 定义和 #undef 先修改哈希表，后续标识符再从表中查找替换文本。
 */
 
 #include <ctype.h>
@@ -31,24 +30,17 @@ struct nlist *install(char *name, char *defn);
 struct nlist *lookup(char *s);
 
 void undef(char *s);
-void getdef();
+void getdef(void);
 void error(int, int, char *);
 int getword(char *, int);
-void skipblanks();
-void printtable();
-void printinfo(int linenum, char *s) { printf("line(%d) -> %s\n", linenum, s); }
+void skipblanks(void);
 
 /* simple version of #define processor */
-int main(int argc, char const *argv[]) {
-  // TODO how to test ?
-
+int main(void) {
   char word[MAXWORD];
   struct nlist *p;
 
-  install("name", "lijunwei");
-
   while (getword(word, MAXWORD) != EOF) {
-    printinfo(__LINE__, word);
     if (strcmp(word, "#") == 0) { /* begining of directive */
       getdef();
     } else if (!isalpha(word[0])) { /* cannot be defined */
@@ -60,46 +52,78 @@ int main(int argc, char const *argv[]) {
     }
   }
 
-  printtable();
   return 0;
 }
-
 /* get next word or character from input */
 int getword(char *word, int limit) {
   int c;
   int d;
+  int previous;
   char *w = word;
 
-  while (isspace(c = getch()) && c != '\n') {
-    ;
-  }
+  while ((c = getch()) != EOF) {
+    if (isspace(c)) {
+      continue;
+    }
 
-  if (c != EOF) {
+    if (isalpha(c) || c == '_') {
+      *w++ = c;
+      while (--limit > 0 && (d = getch()) != EOF) {
+        if (!isalnum(d) && d != '_') {
+          ungetch(d);
+          break;
+        }
+        *w++ = d;
+      }
+
+      *w = '\0';
+      return word[0];
+    }
+
+    if (c == '#') {
+      *w++ = c;
+      *w = '\0';
+      return c;
+    }
+
+    if (c == '\'' || c == '"') {
+      *w++ = c;
+      while (--limit > 0 && (d = getch()) != EOF) {
+        *w++ = d;
+        if (d == '\\' && --limit > 0) {
+          *w++ = getch();
+        } else if (d == c) {
+          break;
+        }
+      }
+      *w = '\0';
+      return c;
+    }
+
+    if (c == '/') {
+      if ((d = getch()) == '*') {
+        previous = 0;
+        while ((d = getch()) != EOF &&
+               (previous != '*' || d != '/')) {
+          previous = d;
+        }
+      } else if (d == '/') {
+        while ((d = getch()) != EOF && d != '\n') {
+          ;
+        }
+      } else if (d != EOF) {
+        ungetch(d);
+      }
+      continue;
+    }
+
     *w++ = c;
-  }
-
-  if (isalpha(c) || c == '_' || c == '#') {
-    for (; --limit > 0; w++) {
-      if (!isalnum(*w = getch()) && *w != '_') {
-        ungetch(*w);
-        break;
-      }
-    }
-  } else if (c == '\'' || c == '"') {
-    for (; --limit > 0; w++) {
-      if ((*w = getch()) == '\\') {
-        *++w = getch();
-      } else if (*w == c) {
-        w++;
-        break;
-      } else if (*w == EOF) {
-        break;
-      }
-    }
+    *w = '\0';
+    return c;
   }
 
   *w = '\0';
-  return c;
+  return EOF;
 }
 
 /* print error message and skip the rest of the line */
@@ -110,7 +134,7 @@ void error(int c, int linenum, char *s) {
   }
 }
 
-void getdef() {
+void getdef(void) {
   int c;
   int i;
 
@@ -153,12 +177,14 @@ void getdef() {
       undef(name);
     }
   } else {
-    error(dir[0], __LINE__, "getdef: expecting a directive after #");
+    while ((c = getch()) != EOF && c != '\n') {
+      ;
+    }
   }
 }
 
 /* skip blank and tab characters */
-void skipblanks() {
+void skipblanks(void) {
   int c;
   while ((c = getch()) == ' ' || c == '\t') {
     ;
@@ -192,24 +218,33 @@ struct nlist *lookup(char *s) {
 /* 将(name, defn) 加入到hashtable中 */
 struct nlist *install(char *name, char *defn) {
   struct nlist *np;
+  char *defn_copy;
   unsigned int hashval;
 
   if ((np = lookup(name)) == NULL) {
     np = (struct nlist *)malloc(sizeof(*np));
-    if (np == NULL || (np->name = strdup(name)) == NULL) { /* TODO 什么意思? */
+    if (np == NULL) {
+      return NULL;
+    }
+
+    if ((np->name = strdup(name)) == NULL ||
+        (np->defn = strdup(defn)) == NULL) {
+      free(np->name);
+      free(np);
       return NULL;
     }
 
     hashval = hash(name);
     np->next = hashtable[hashval];
     hashtable[hashval] = np;
-  } else {
-    /* 释放前一个defn */
-    free((void *)np->defn);
+    return np;
   }
 
-  if ((np->defn = strdup(defn)) == NULL) {
+  if ((defn_copy = strdup(defn)) == NULL) {
     return NULL;
+  } else {
+    free(np->defn);
+    np->defn = defn_copy;
   }
 
   return np;
@@ -219,7 +254,6 @@ struct nlist *install(char *name, char *defn) {
 void undef(char *s) {
   unsigned int hashval;
 
-  printf("undefine %s from hashtable\n", s);
   struct nlist *prev;
   struct nlist *np;
 
@@ -245,16 +279,4 @@ void undef(char *s) {
     free((void *)np->defn);
     free((void *)np); /* free allocated structure */
   }
-}
-
-void printtable() {
-  for (int i = 0; i < HASHSIZE; i++) {
-    for (struct nlist *current = hashtable[i]; current != NULL;
-         current = current->next) {
-
-      printf("%s\t\t%s\n", current->name, current->defn);
-    }
-  }
-
-  printf("\n");
 }

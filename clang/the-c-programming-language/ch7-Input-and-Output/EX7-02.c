@@ -10,7 +10,7 @@ C 库函数 void iscntrl(int c) 检查所传的字符是否是控制字符。
 之间，以及 0x7f (DEL)，某些平台的特定编译器实现还可以在扩展字符集(0x7f
 以上中定义额外的控制字符。
 
-TODO not clear
+输出时把控制字符和空格写成三位八进制转义，并在接近 MAXLINE 时主动换行。
 */
 
 #include <ctype.h>
@@ -22,7 +22,7 @@ TODO not clear
 int inc(int pos, int n);
 
 /* print aibitrary input in a sensible way */
-int main(int argc, char const *argv[]) {
+int main(void) {
   int c;
   int pos = 0; /* position in the line */
 

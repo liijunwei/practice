@@ -5,9 +5,6 @@ page 125
 要求每一组内各变量的前6个字符相同, 其余字符不同 字符串和注释的单词不予考虑
 请将'6'作为一个可在命令行中设定的参数
 
-TODO "要求每一组内各变量的前6个字符相同, 其余字符不同" 是什么意思?
-TODO 解法没有实现题目的要求
-
 */
 
 #include <ctype.h>
@@ -41,11 +38,21 @@ int main(int argc, char const *argv[]) {
   int found = NO;
   int num;
 
-  num = (--argc && (*++argv)[0] == '-') ? atoi(argv[0] + 1) : DEFAULT_NUM;
+  if (argc > 2 || (argc == 2 && argv[1][0] != '-')) {
+    fprintf(stderr, "usage: %s [-num]\n", argv[0]);
+    return 1;
+  }
+
+  num = argc == 2 ? atoi(argv[1] + 1) : DEFAULT_NUM;
+  if (num <= 0) {
+    fprintf(stderr, "num must be positive\n");
+    return 1;
+  }
+
   root = NULL;
 
   while (getword(word, MAXWORD) != EOF) {
-    if (isalpha(word[0]) && strlen(word) >= num) {
+    if (isalpha(word[0]) && strlen(word) >= (size_t)num) {
       root = addtreex(root, word, num, &found);
     }
 
@@ -57,7 +64,7 @@ int main(int argc, char const *argv[]) {
   return 0;
 }
 
-struct tnode *talloc() {
+struct tnode *talloc(void) {
   return (struct tnode *)malloc(sizeof(struct tnode));
 }
 
@@ -72,23 +79,24 @@ char *custom_strdup(char *s) {
   return p;
 }
 
-// compare words and update p->match
+// compare full words while marking pairs equal up to num characters
 int compare(char *s, struct tnode *p, int num, int *found) {
   int i;
-  char *t = p->word;
 
-  for (i = 0; *s == *t; i++, s++, t++) {
-    if (*s == '\0') {
-      return 0;
-    }
+  int cond = strcmp(s, p->word);
+
+  for (i = 0; i < num && s[i] != '\0' && p->word[i] != '\0' &&
+              s[i] == p->word[i];
+       i++) {
+    ;
   }
 
-  if (i >= num) {
+  if (i == num && cond != 0) {
     *found = YES;
     p->match = YES;
   }
 
-  return *s - *t;
+  return cond;
 }
 
 struct tnode *addtreex(struct tnode *p, char *w, int num, int *found) {
@@ -111,36 +119,69 @@ struct tnode *addtreex(struct tnode *p, char *w, int num, int *found) {
 
 int getword(char *word, int limit) {
   int c;
+  int d;
+  int previous;
   char *w = word;
 
-  while (isspace(c = getch()) && c != '\n') {
-    ;
-  }
+  while ((c = getch()) != EOF) {
+    if (isspace(c)) {
+      continue;
+    }
 
-  if (c != EOF) {
+    if (isalpha(c) || c == '_') {
+      *w++ = c;
+      while (--limit > 0 && (d = getch()) != EOF) {
+        if (!isalnum(d) && d != '_') {
+          ungetch(d);
+          break;
+        }
+        *w++ = d;
+      }
+      *w = '\0';
+      return word[0];
+    }
+
+    if (c == '\'' || c == '"') {
+      while ((d = getch()) != EOF && d != c) {
+        if (d == '\\') {
+          getch();
+        }
+      }
+      continue;
+    }
+
+    if (c == '/') {
+      if ((d = getch()) == '*') {
+        previous = 0;
+        while ((d = getch()) != EOF &&
+               (previous != '*' || d != '/')) {
+          previous = d;
+        }
+      } else if (d == '/') {
+        while ((d = getch()) != EOF && d != '\n') {
+          ;
+        }
+      } else if (d != EOF) {
+        ungetch(d);
+      }
+      continue;
+    }
+
     *w++ = c;
-  }
-
-  if (!isalpha(c)) {
     *w = '\0';
     return c;
   }
 
-  for (; --limit > 0; w++) {
-    if (!isalnum(*w = getch())) {
-      ungetch(*w);
-      break;
-    }
-  }
-
   *w = '\0';
-  return word[0];
+  return EOF;
 }
 
 void treeprint(struct tnode *p) {
   if (p != NULL) {
     treeprint(p->left);
-    printf("%s\n", p->word);
+    if (p->match) {
+      printf("%s\n", p->word);
+    }
     treeprint(p->right);
   }
 }

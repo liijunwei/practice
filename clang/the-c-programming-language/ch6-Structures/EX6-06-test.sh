@@ -1,19 +1,18 @@
 #!/bin/bash
 
-git add .
+set -euo pipefail
 
-gcc -o define-processor ch6-Structures/EX6-06.c
-exitcode_compile=$?
+binary="/tmp/EX6-06-test"
+trap 'rm -f "$binary"' EXIT
 
-echo "file: ch6-Structures/EX6-06.sample.c"
-echo "==========================================="
-cat ch6-Structures/EX6-06.sample.c | ./define-processor
-exitcode_execute=$?
-echo
+gcc -Wall -Wextra -Werror -pedantic ch6-Structures/EX6-06.c -o "$binary"
 
-rm define-processor
+actual=$("$binary" < ch6-Structures/EX6-06.sample.c)
+expected='intmain(intargc,charconst*argv[]){printf("SIZE: %d\n",100);printf("DATE: %s\n","20220203");return0;}'
 
-echo
-echo "-----------------"
-echo "compile result: $exitcode_compile"
-echo "execute result: $exitcode_execute"
+if [[ "$actual" != "$expected" ]]; then
+  printf 'expected: %s\nactual:   %s\n' "$expected" "$actual" >&2
+  exit 1
+fi
+
+echo "ok"

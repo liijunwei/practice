@@ -3,8 +3,7 @@ page 105
 
 修改排序程序, 是他能处理-r参数
 该参数表明 以递减方式排序, 要保证-n和-r能够组合在一起使用
-
-TODO 没懂
+排序和输出顺序分开处理：-n 选择数值比较器，-r 只决定按逆序打印结果。
 */
 
 #include <stdio.h>
@@ -17,10 +16,11 @@ TODO 没懂
 #define DECR 2    /* sort in decreasing order */
 #define LINES 100 /* max number of lines to be sorted */
 
-int numcmp(char *, char *);
+int stringcmp(const void *, const void *);
+int numcmp(const void *, const void *);
 int readlines(char *lineptr[], int nlines);
 void custom_qsort(void *lineptr[], int left, int right,
-                  int (*comp)(void *, void *));
+                  int (*comp)(const void *, const void *));
 void printlines(char *lineptr[], int nlines, int decr);
 
 static char option = 0;
@@ -63,11 +63,9 @@ int main(int argc, char const *argv[]) {
   } else {
     if ((nlines = readlines(lineptr, LINES)) > 0) {
       if (option & NUMERIC) {
-        custom_qsort((void **)lineptr, 0, nlines - 1,
-                     (int (*)(void *, void *))numcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, numcmp);
       } else {
-        custom_qsort((void **)lineptr, 0, nlines - 1,
-                     (int (*)(void *, void *))strcmp);
+        custom_qsort((void **)lineptr, 0, nlines - 1, stringcmp);
       }
 
       printlines(lineptr, nlines, option & DECR);
@@ -111,8 +109,10 @@ int readlines(char *lineptr[], int maxlines) {
     if (nlines >= maxlines || (p = alloc(len)) == NULL) {
       return -1;
     } else {
-      line[len - 1] = '\0'; // 把 '\n' 替换为 '\0'
-      strcpy(p, line);      // char* strcpy( char* dest, const char* src );
+      if (line[len - 1] == '\n') {
+        line[len - 1] = '\0';
+      }
+      strcpy(p, line);
       lineptr[nlines++] = p;
     }
   }
@@ -134,7 +134,11 @@ void printlines(char *lineptr[], int nlines, int decr) {
   }
 }
 
-int numcmp(char *s1, char *s2) {
+int stringcmp(const void *s1, const void *s2) {
+  return strcmp(s1, s2);
+}
+
+int numcmp(const void *s1, const void *s2) {
   double v1;
   double v2;
 
@@ -156,7 +160,8 @@ void swap(void *v[], int i, int j) {
   v[j] = temp;
 }
 
-void custom_qsort(void *v[], int left, int right, int (*comp)(void *, void *)) {
+void custom_qsort(void *v[], int left, int right,
+                  int (*comp)(const void *, const void *)) {
   int i;
   int last;
 
