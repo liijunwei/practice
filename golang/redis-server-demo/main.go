@@ -101,8 +101,14 @@ func (s *server) handleCommand(args []value) value {
 	command := strings.ToUpper(args[0].Bulk)
 	switch command {
 	case "PING":
-		if len(args) != 1 {
+		if len(args) > 2 {
 			return value{Typ: "error", Str: "ERR wrong number of arguments for 'ping' command"}
+		}
+		if len(args) == 2 {
+			if args[1].Typ != "bulk" {
+				return value{Typ: "error", Str: "ERR invalid argument"}
+			}
+			return value{Typ: "bulk", Bulk: args[1].Bulk}
 		}
 		return value{Typ: "string", Str: "PONG"}
 	case "SET":
@@ -120,6 +126,34 @@ func (s *server) handleCommand(args []value) value {
 			return value{Typ: "null"}
 		}
 		return value{Typ: "bulk", Bulk: storedValue}
+	case "HSET":
+		if len(args) != 4 || args[1].Typ != "bulk" || args[2].Typ != "bulk" || args[3].Typ != "bulk" {
+			return value{Typ: "error", Str: "ERR wrong number of arguments for 'hset' command"}
+		}
+		added := s.store.hset(args[1].Bulk, args[2].Bulk, args[3].Bulk)
+		if added {
+			return value{Typ: "integer", Num: 1}
+		}
+		return value{Typ: "integer", Num: 0}
+	case "HGET":
+		if len(args) != 3 || args[1].Typ != "bulk" || args[2].Typ != "bulk" {
+			return value{Typ: "error", Str: "ERR wrong number of arguments for 'hget' command"}
+		}
+		storedValue, ok := s.store.hget(args[1].Bulk, args[2].Bulk)
+		if !ok {
+			return value{Typ: "null"}
+		}
+		return value{Typ: "bulk", Bulk: storedValue}
+	case "HGETALL":
+		if len(args) != 2 || args[1].Typ != "bulk" {
+			return value{Typ: "error", Str: "ERR wrong number of arguments for 'hgetall' command"}
+		}
+		storedValues := s.store.hgetall(args[1].Bulk)
+		values := make([]value, 0, len(storedValues))
+		for _, storedValue := range storedValues {
+			values = append(values, value{Typ: "bulk", Bulk: storedValue})
+		}
+		return value{Typ: "array", Array: values}
 	default:
 		return value{Typ: "error", Str: "ERR unknown command"}
 	}

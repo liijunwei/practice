@@ -22,6 +22,7 @@ func TestHandleConnectionCommands(t *testing.T) {
 
 	client := bufio.NewReader(clientConn)
 	assert.Equal(t, "+PONG\r\n", roundTrip(t, clientConn, client, "PING"))
+	assert.Equal(t, "$5\r\nhello\r\n", roundTrip(t, clientConn, client, "PING", "hello"))
 	assert.Equal(t, "+OK\r\n", roundTrip(t, clientConn, client, "SET", "admin", "ahmed"))
 	assert.Equal(t, "$5\r\nahmed\r\n", roundTrip(t, clientConn, client, "GET", "admin"))
 	assert.Equal(t, "$-1\r\n", roundTrip(t, clientConn, client, "GET", "missing"))
@@ -29,6 +30,29 @@ func TestHandleConnectionCommands(t *testing.T) {
 
 	require.NoError(t, clientConn.Close())
 	require.NoError(t, <-done)
+}
+
+func TestHandleHashCommands(t *testing.T) {
+	s := newServer("", 0)
+
+	assert.Equal(t, value{Typ: "integer", Num: 1}, s.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed")))
+	assert.Equal(t, value{Typ: "integer", Num: 0}, s.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed")))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "Ahmed"}, s.handleCommand(bulkValues("HGET", "users", "u1")))
+	assert.Equal(t, value{Typ: "null"}, s.handleCommand(bulkValues("HGET", "users", "missing")))
+
+	all := s.handleCommand(bulkValues("HGETALL", "users"))
+	assert.Equal(t, "array", all.Typ)
+	assert.Len(t, all.Array, 2)
+	assert.Contains(t, all.Array, value{Typ: "bulk", Bulk: "u1"})
+	assert.Contains(t, all.Array, value{Typ: "bulk", Bulk: "Ahmed"})
+}
+
+func bulkValues(args ...string) []value {
+	values := make([]value, 0, len(args))
+	for _, arg := range args {
+		values = append(values, value{Typ: "bulk", Bulk: arg})
+	}
+	return values
 }
 
 func roundTrip(t *testing.T, conn net.Conn, reader *bufio.Reader, args ...string) string {

@@ -190,6 +190,7 @@ func TestMarshal(t *testing.T) {
 	}{
 		{name: "string", value: value{Typ: "string", Str: "PONG"}, want: "+PONG\r\n"},
 		{name: "error", value: value{Typ: "error", Str: "ERR failed"}, want: "-ERR failed\r\n"},
+		{name: "integer", value: value{Typ: "integer", Num: 1}, want: ":1\r\n"},
 		{name: "bulk", value: value{Typ: "bulk", Bulk: "hello"}, want: "$5\r\nhello\r\n"},
 		{name: "null", value: value{Typ: "null"}, want: "$-1\r\n"},
 		{

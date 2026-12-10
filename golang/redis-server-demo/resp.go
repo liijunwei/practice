@@ -8,10 +8,11 @@ import (
 )
 
 const (
-	TYPE_STRING = '+'
-	TYPE_ERROR  = '-'
-	TYPE_BULK   = '$'
-	TYPE_ARRAY  = '*'
+	TYPE_STRING  = '+'
+	TYPE_ERROR   = '-'
+	TYPE_INTEGER = ':'
+	TYPE_BULK    = '$'
+	TYPE_ARRAY   = '*'
 )
 
 // RESP spec
@@ -117,6 +118,8 @@ func (v value) marshal() ([]byte, error) {
 		return []byte(fmt.Sprintf("+%s\r\n", v.Str)), nil
 	case "error":
 		return []byte(fmt.Sprintf("-%s\r\n", v.Str)), nil
+	case "integer":
+		return []byte(fmt.Sprintf(":%d\r\n", v.Num)), nil
 	case "bulk":
 		return v.marshalBulk()
 	case "array":

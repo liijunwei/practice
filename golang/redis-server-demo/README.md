@@ -3,7 +3,8 @@
 A small Redis-compatible server built while following
 https://www.build-redis-from-scratch.dev/en/introduction.
 
-It currently supports `PING`, `SET key value`, and `GET key`. Data is kept in
+It currently supports `PING [message]`, `SET key value`, `GET key`,
+`HSET hash field value`, `HGET hash field`, and `HGETALL hash`. Data is kept in
 memory and is lost when the server stops.
 
 ```sh
