@@ -226,7 +226,10 @@ func (s *server) handleCommand(args []value, persist bool) value {
 		if len(args) != 2 || args[1].Typ != "bulk" {
 			return value{Typ: "error", Str: "ERR wrong number of arguments for 'get' command"}
 		}
-		storedValue, ok := s.store.get(args[1].Bulk)
+		storedValue, ok, err := s.store.get(args[1].Bulk)
+		if err != nil {
+			return wrongTypeReply()
+		}
 		if !ok {
 			return value{Typ: "null"}
 		}
@@ -237,10 +240,16 @@ func (s *server) handleCommand(args []value, persist bool) value {
 		}
 		s.writeMu.Lock()
 		defer s.writeMu.Unlock()
+		if err := s.store.checkHash(args[1].Bulk); err != nil {
+			return wrongTypeReply()
+		}
 		if err := s.persist(args, persist); err != nil {
 			return value{Typ: "error", Str: "ERR persistence failed"}
 		}
-		added := s.store.hset(args[1].Bulk, args[2].Bulk, args[3].Bulk)
+		added, err := s.store.hset(args[1].Bulk, args[2].Bulk, args[3].Bulk)
+		if err != nil {
+			return wrongTypeReply()
+		}
 		if added {
 			return value{Typ: "integer", Num: 1}
 		}
@@ -249,7 +258,10 @@ func (s *server) handleCommand(args []value, persist bool) value {
 		if len(args) != 3 || args[1].Typ != "bulk" || args[2].Typ != "bulk" {
 			return value{Typ: "error", Str: "ERR wrong number of arguments for 'hget' command"}
 		}
-		storedValue, ok := s.store.hget(args[1].Bulk, args[2].Bulk)
+		storedValue, ok, err := s.store.hget(args[1].Bulk, args[2].Bulk)
+		if err != nil {
+			return wrongTypeReply()
+		}
 		if !ok {
 			return value{Typ: "null"}
 		}
@@ -258,7 +270,10 @@ func (s *server) handleCommand(args []value, persist bool) value {
 		if len(args) != 2 || args[1].Typ != "bulk" {
 			return value{Typ: "error", Str: "ERR wrong number of arguments for 'hgetall' command"}
 		}
-		storedValues := s.store.hgetall(args[1].Bulk)
+		storedValues, err := s.store.hgetall(args[1].Bulk)
+		if err != nil {
+			return wrongTypeReply()
+		}
 		values := make([]value, 0, len(storedValues))
 		for _, storedValue := range storedValues {
 			values = append(values, value{Typ: "bulk", Bulk: storedValue})
@@ -267,6 +282,10 @@ func (s *server) handleCommand(args []value, persist bool) value {
 	default:
 		return value{Typ: "error", Str: "ERR unknown command"}
 	}
+}
+
+func wrongTypeReply() value {
+	return value{Typ: "error", Str: "WRONGTYPE Operation against a key holding the wrong kind of value"}
 }
 
 func (s *server) persist(args []value, persist bool) error {

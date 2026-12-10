@@ -1,62 +1,112 @@
 package main
 
-import "sync"
+import (
+	"errors"
+	"sync"
+)
+
+var errWrongType = errors.New("WRONGTYPE")
+
+type objectKind uint8
+
+const (
+	objectString objectKind = iota + 1
+	objectHash
+)
+
+type object struct {
+	kind   objectKind
+	string string
+	hash   map[string]string
+}
 
 type store struct {
-	mu     sync.RWMutex
-	data   map[string]string
-	hashes map[string]map[string]string
+	mu      sync.RWMutex
+	objects map[string]object
 }
 
 func newStore() *store {
-	return &store{
-		data:   make(map[string]string),
-		hashes: make(map[string]map[string]string),
-	}
+	return &store{objects: make(map[string]object)}
 }
 
 func (s *store) set(key, value string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.data[key] = value
+	s.objects[key] = object{kind: objectString, string: value}
 }
 
-func (s *store) get(key string) (string, bool) {
+func (s *store) get(key string) (string, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	value, ok := s.data[key]
-	return value, ok
+
+	obj, ok := s.objects[key]
+	if !ok {
+		return "", false, nil
+	}
+	if obj.kind != objectString {
+		return "", false, errWrongType
+	}
+	return obj.string, true, nil
 }
 
-func (s *store) hset(hash, field, value string) bool {
+func (s *store) checkHash(key string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	obj, ok := s.objects[key]
+	if ok && obj.kind != objectHash {
+		return errWrongType
+	}
+	return nil
+}
+
+func (s *store) hset(hash, field, value string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	fields, ok := s.hashes[hash]
-	if !ok {
-		fields = make(map[string]string)
-		s.hashes[hash] = fields
+	obj, ok := s.objects[hash]
+	if ok && obj.kind != objectHash {
+		return false, errWrongType
 	}
-	_, exists := fields[field]
-	fields[field] = value
-	return !exists
+	if !ok {
+		obj = object{kind: objectHash, hash: make(map[string]string)}
+	}
+	_, exists := obj.hash[field]
+	obj.hash[field] = value
+	s.objects[hash] = obj
+	return !exists, nil
 }
 
-func (s *store) hget(hash, field string) (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	value, ok := s.hashes[hash][field]
-	return value, ok
-}
-
-func (s *store) hgetall(hash string) []string {
+func (s *store) hget(hash, field string) (string, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	fields := s.hashes[hash]
-	values := make([]string, 0, len(fields)*2)
-	for field, value := range fields {
+	obj, ok := s.objects[hash]
+	if !ok {
+		return "", false, nil
+	}
+	if obj.kind != objectHash {
+		return "", false, errWrongType
+	}
+	value, ok := obj.hash[field]
+	return value, ok, nil
+}
+
+func (s *store) hgetall(hash string) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	obj, ok := s.objects[hash]
+	if !ok {
+		return []string{}, nil
+	}
+	if obj.kind != objectHash {
+		return nil, errWrongType
+	}
+
+	values := make([]string, 0, len(obj.hash)*2)
+	for field, value := range obj.hash {
 		values = append(values, field, value)
 	}
-	return values
+	return values, nil
 }

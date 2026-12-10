@@ -1,6 +1,6 @@
 # TODO
 
-- [ ] **In progress: Redis key type semantics**
+- [x] **Redis key type semantics**
   - Use one keyspace for strings and hashes.
   - `SET` overwrites a key of any type.
   - `GET`, `HSET`, `HGET`, and `HGETALL` return `WRONGTYPE` on a type mismatch.

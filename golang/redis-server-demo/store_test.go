@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,28 +11,68 @@ func TestStoreSetGet(t *testing.T) {
 	s := newStore()
 	s.set("admin", "ahmed")
 
-	value, ok := s.get("admin")
+	value, ok, err := s.get("admin")
+	assert.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "ahmed", value)
 
 	s.set("admin", "new value")
-	value, ok = s.get("admin")
+	value, ok, err = s.get("admin")
+	assert.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "new value", value)
 
-	_, ok = s.get("missing")
+	_, ok, err = s.get("missing")
+	assert.NoError(t, err)
 	assert.False(t, ok)
 }
 
 func TestStoreHashes(t *testing.T) {
 	s := newStore()
-	assert.True(t, s.hset("users", "u1", "Ahmed"))
-	assert.False(t, s.hset("users", "u1", "Ahmed"))
+	added, err := s.hset("users", "u1", "Ahmed")
+	assert.NoError(t, err)
+	assert.True(t, added)
+	added, err = s.hset("users", "u1", "Ahmed")
+	assert.NoError(t, err)
+	assert.False(t, added)
 
-	value, ok := s.hget("users", "u1")
+	value, ok, err := s.hget("users", "u1")
+	assert.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "Ahmed", value)
 
-	s.hset("users", "u2", "Mohamed")
-	assert.ElementsMatch(t, []string{"u1", "Ahmed", "u2", "Mohamed"}, s.hgetall("users"))
+	_, err = s.hset("users", "u2", "Mohamed")
+	assert.NoError(t, err)
+	values, err := s.hgetall("users")
+	assert.NoError(t, err)
+	assert.ElementsMatch(t, []string{"u1", "Ahmed", "u2", "Mohamed"}, values)
+}
+
+func TestStoreEnforcesKeyTypes(t *testing.T) {
+	s := newStore()
+	s.set("shared", "text")
+
+	_, _, err := s.hget("shared", "field")
+	assert.True(t, errors.Is(err, errWrongType))
+	_, err = s.hgetall("shared")
+	assert.True(t, errors.Is(err, errWrongType))
+	_, err = s.hset("shared", "field", "value")
+	assert.True(t, errors.Is(err, errWrongType))
+
+	value, ok, err := s.get("shared")
+	assert.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "text", value)
+
+	added, err := s.hset("hash", "field", "value")
+	assert.NoError(t, err)
+	assert.True(t, added)
+	s.set("hash", "replacement")
+
+	value, ok, err = s.get("hash")
+	assert.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "replacement", value)
+	_, err = s.hgetall("hash")
+	assert.True(t, errors.Is(err, errWrongType))
 }

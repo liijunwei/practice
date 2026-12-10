@@ -45,6 +45,27 @@ func TestAOFPersistFailureDoesNotChangeMemory(t *testing.T) {
 	assert.Equal(t, value{Typ: "null"}, s.handleCommand(bulkValues("GET", "admin"), false))
 }
 
+func TestAOFReplaysTypeOverwriteAndSkipsRejectedWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database.aof")
+	aof, err := newAOF(path)
+	require.NoError(t, err)
+
+	s1 := newServer("", 0)
+	s1.aof = aof
+	assert.Equal(t, value{Typ: "integer", Num: 1}, s1.handleCommand(bulkValues("HSET", "shared", "field", "value"), true))
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, s1.handleCommand(bulkValues("SET", "shared", "text"), true))
+	assert.Equal(t, wrongTypeReply(), s1.handleCommand(bulkValues("HSET", "shared", "ignored", "value"), true))
+	require.NoError(t, aof.close())
+
+	replayed, err := newAOF(path)
+	require.NoError(t, err)
+	defer replayed.close()
+	s2 := newServer("", 0)
+	require.NoError(t, replayed.read(s2.applyRequest))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "text"}, s2.handleCommand(bulkValues("GET", "shared"), false))
+	assert.Equal(t, wrongTypeReply(), s2.handleCommand(bulkValues("HGETALL", "shared"), false))
+}
+
 func TestConcurrentWritesMatchAOFReplay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "database.aof")
 	aof, err := newAOF(path)

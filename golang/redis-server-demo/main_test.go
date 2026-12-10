@@ -47,6 +47,24 @@ func TestHandleHashCommands(t *testing.T) {
 	assert.Contains(t, all.Array, value{Typ: "bulk", Bulk: "Ahmed"})
 }
 
+func TestHandleWrongTypeCommands(t *testing.T) {
+	s := newServer("", 0)
+
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, s.handleCommand(bulkValues("SET", "shared", "text"), false))
+	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("HGET", "shared", "field"), false))
+	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("HGETALL", "shared"), false))
+	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("HSET", "shared", "field", "value"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "text"}, s.handleCommand(bulkValues("GET", "shared"), false))
+
+	assert.Equal(t, value{Typ: "integer", Num: 1}, s.handleCommand(bulkValues("HSET", "hash", "field", "value"), false))
+	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("GET", "hash"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "value"}, s.handleCommand(bulkValues("HGET", "hash", "field"), false))
+
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, s.handleCommand(bulkValues("SET", "hash", "replacement"), false))
+	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("HGETALL", "hash"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "replacement"}, s.handleCommand(bulkValues("GET", "hash"), false))
+}
+
 func TestHandleInlineCommand(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer clientConn.Close()
