@@ -86,7 +86,8 @@ func (s *server) acceptLoop(listener net.Listener) error {
 func (s *server) handleConnection(conn net.Conn) error {
 	resp := newResp(conn)
 	writer := newRespWriter(conn)
-	protocolVersion := 2
+	// Reuse this state for the lifetime of the TCP connection.
+	connection := newConnectionState()
 
 	for {
 		request, err := resp.readRequest()
@@ -106,8 +107,8 @@ func (s *server) handleConnection(conn net.Conn) error {
 			continue
 		}
 
-		reply := s.executeCommand(request.Array, true, &protocolVersion)
-		if err := writer.write(adaptReply(reply, protocolVersion)); err != nil {
+		reply := s.executeCommand(request.Array, true, connection)
+		if err := writer.write(adaptReply(reply, connection.protocolVersion)); err != nil {
 			return err
 		}
 	}
@@ -115,6 +116,7 @@ func (s *server) handleConnection(conn net.Conn) error {
 	return nil
 }
 
+// adaptReply applies protocol-specific wire representations to semantic replies.
 func adaptReply(reply value, protocolVersion int) value {
 	if protocolVersion == 3 && reply.Typ == "null" {
 		reply.NullKind = "resp3"
@@ -135,7 +137,8 @@ func (s *server) applyRequest(request value) error {
 		return fmt.Errorf("unsupported command %q in AOF", command)
 	}
 
-	reply := s.handleCommand(request.Array, false)
+	// AOF files never contain HELLO, so replay uses a fresh RESP2 connection state per command.
+	reply := s.executeCommand(request.Array, false, newConnectionState())
 	if reply.Typ == "error" {
 		return fmt.Errorf("invalid %s command in AOF: %s", command, reply.Str)
 	}

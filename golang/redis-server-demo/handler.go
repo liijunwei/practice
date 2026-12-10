@@ -5,11 +5,23 @@ import (
 	"strings"
 )
 
+const defaultProtocolVersion = 2
+
+// Connection state is per client because concurrent clients may negotiate different RESP versions.
+type connectionState struct {
+	// RESP2 is the default; HELLO 3 changes this only for the current connection.
+	protocolVersion int
+}
+
+func newConnectionState() *connectionState {
+	return &connectionState{protocolVersion: defaultProtocolVersion}
+}
+
 type commandContext struct {
-	server          *server
-	args            []value
-	persist         bool
-	protocolVersion *int
+	server     *server
+	args       []value
+	persist    bool
+	connection *connectionState
 }
 
 type commandHandler func(commandContext) value
@@ -24,11 +36,8 @@ var commandHandlers = map[string]commandHandler{
 	"HELLO":   handleHello,
 }
 
-func (s *server) handleCommand(args []value, persist bool) value {
-	return s.executeCommand(args, persist, nil)
-}
-
-func (s *server) executeCommand(args []value, persist bool, protocolVersion *int) value {
+// executeCommand dispatches one command with the state of its client connection.
+func (s *server) executeCommand(args []value, persist bool, connection *connectionState) value {
 	if len(args) == 0 || args[0].Typ != "bulk" {
 		return value{Typ: "error", Str: "ERR invalid command"}
 	}
@@ -39,10 +48,10 @@ func (s *server) executeCommand(args []value, persist bool, protocolVersion *int
 		return value{Typ: "error", Str: "ERR unknown command"}
 	}
 	return handler(commandContext{
-		server:          s,
-		args:            args,
-		persist:         persist,
-		protocolVersion: protocolVersion,
+		server:     s,
+		args:       args,
+		persist:    persist,
+		connection: connection,
 	})
 }
 
@@ -154,10 +163,7 @@ func handleHello(ctx commandContext) value {
 		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hello' command"}
 	}
 
-	version := 2
-	if ctx.protocolVersion != nil {
-		version = *ctx.protocolVersion
-	}
+	version := ctx.connection.protocolVersion
 	if len(args) == 2 {
 		if args[1].Typ != "bulk" {
 			return value{Typ: "error", Str: "ERR invalid protocol version"}
@@ -168,9 +174,8 @@ func handleHello(ctx commandContext) value {
 		}
 		version = parsed
 	}
-	if ctx.protocolVersion != nil {
-		*ctx.protocolVersion = version
-	}
+	// Mutate only after validation so a failed HELLO leaves negotiation unchanged.
+	ctx.connection.protocolVersion = version
 
 	fields := []value{
 		{Typ: "bulk", Bulk: "server"},

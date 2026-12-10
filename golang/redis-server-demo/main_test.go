@@ -35,12 +35,12 @@ func TestHandleConnectionCommands(t *testing.T) {
 func TestHandleHashCommands(t *testing.T) {
 	s := newServer("", 0)
 
-	assert.Equal(t, value{Typ: "integer", Num: 1}, s.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed"), false))
-	assert.Equal(t, value{Typ: "integer", Num: 0}, s.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed"), false))
-	assert.Equal(t, value{Typ: "bulk", Bulk: "Ahmed"}, s.handleCommand(bulkValues("HGET", "users", "u1"), false))
-	assert.Equal(t, value{Typ: "null"}, s.handleCommand(bulkValues("HGET", "users", "missing"), false))
+	assert.Equal(t, value{Typ: "integer", Num: 1}, executeTestCommand(s, bulkValues("HSET", "users", "u1", "Ahmed"), false))
+	assert.Equal(t, value{Typ: "integer", Num: 0}, executeTestCommand(s, bulkValues("HSET", "users", "u1", "Ahmed"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "Ahmed"}, executeTestCommand(s, bulkValues("HGET", "users", "u1"), false))
+	assert.Equal(t, value{Typ: "null"}, executeTestCommand(s, bulkValues("HGET", "users", "missing"), false))
 
-	all := s.handleCommand(bulkValues("HGETALL", "users"), false)
+	all := executeTestCommand(s, bulkValues("HGETALL", "users"), false)
 	assert.Equal(t, "array", all.Typ)
 	assert.Len(t, all.Array, 2)
 	assert.Contains(t, all.Array, value{Typ: "bulk", Bulk: "u1"})
@@ -50,19 +50,19 @@ func TestHandleHashCommands(t *testing.T) {
 func TestHandleWrongTypeCommands(t *testing.T) {
 	s := newServer("", 0)
 
-	assert.Equal(t, value{Typ: "string", Str: "OK"}, s.handleCommand(bulkValues("SET", "shared", "text"), false))
-	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("HGET", "shared", "field"), false))
-	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("HGETALL", "shared"), false))
-	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("HSET", "shared", "field", "value"), false))
-	assert.Equal(t, value{Typ: "bulk", Bulk: "text"}, s.handleCommand(bulkValues("GET", "shared"), false))
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, executeTestCommand(s, bulkValues("SET", "shared", "text"), false))
+	assert.Equal(t, wrongTypeReply(), executeTestCommand(s, bulkValues("HGET", "shared", "field"), false))
+	assert.Equal(t, wrongTypeReply(), executeTestCommand(s, bulkValues("HGETALL", "shared"), false))
+	assert.Equal(t, wrongTypeReply(), executeTestCommand(s, bulkValues("HSET", "shared", "field", "value"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "text"}, executeTestCommand(s, bulkValues("GET", "shared"), false))
 
-	assert.Equal(t, value{Typ: "integer", Num: 1}, s.handleCommand(bulkValues("HSET", "hash", "field", "value"), false))
-	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("GET", "hash"), false))
-	assert.Equal(t, value{Typ: "bulk", Bulk: "value"}, s.handleCommand(bulkValues("HGET", "hash", "field"), false))
+	assert.Equal(t, value{Typ: "integer", Num: 1}, executeTestCommand(s, bulkValues("HSET", "hash", "field", "value"), false))
+	assert.Equal(t, wrongTypeReply(), executeTestCommand(s, bulkValues("GET", "hash"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "value"}, executeTestCommand(s, bulkValues("HGET", "hash", "field"), false))
 
-	assert.Equal(t, value{Typ: "string", Str: "OK"}, s.handleCommand(bulkValues("SET", "hash", "replacement"), false))
-	assert.Equal(t, wrongTypeReply(), s.handleCommand(bulkValues("HGETALL", "hash"), false))
-	assert.Equal(t, value{Typ: "bulk", Bulk: "replacement"}, s.handleCommand(bulkValues("GET", "hash"), false))
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, executeTestCommand(s, bulkValues("SET", "hash", "replacement"), false))
+	assert.Equal(t, wrongTypeReply(), executeTestCommand(s, bulkValues("HGETALL", "hash"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "replacement"}, executeTestCommand(s, bulkValues("GET", "hash"), false))
 }
 
 func TestHandleInlineCommand(t *testing.T) {
@@ -157,6 +157,10 @@ func bulkValues(args ...string) []value {
 		values = append(values, value{Typ: "bulk", Bulk: arg})
 	}
 	return values
+}
+
+func executeTestCommand(s *server, args []value, persist bool) value {
+	return s.executeCommand(args, persist, newConnectionState())
 }
 
 func writeRESPCommand(conn net.Conn, args ...string) error {

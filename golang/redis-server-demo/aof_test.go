@@ -17,8 +17,8 @@ func TestAOFPersistsAndReplaysCommands(t *testing.T) {
 	require.NoError(t, err)
 	s1 := newServer("", 0)
 	s1.aof = first
-	assert.Equal(t, value{Typ: "string", Str: "OK"}, s1.handleCommand(bulkValues("SET", "admin", "ahmed"), true))
-	assert.Equal(t, value{Typ: "integer", Num: 1}, s1.handleCommand(bulkValues("HSET", "users", "u1", "Ahmed"), true))
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, executeTestCommand(s1, bulkValues("SET", "admin", "ahmed"), true))
+	assert.Equal(t, value{Typ: "integer", Num: 1}, executeTestCommand(s1, bulkValues("HSET", "users", "u1", "Ahmed"), true))
 	require.NoError(t, first.close())
 
 	second, err := newAOF(path)
@@ -27,8 +27,8 @@ func TestAOFPersistsAndReplaysCommands(t *testing.T) {
 
 	s2 := newServer("", 0)
 	require.NoError(t, second.read(s2.applyRequest))
-	assert.Equal(t, value{Typ: "bulk", Bulk: "ahmed"}, s2.handleCommand(bulkValues("GET", "admin"), false))
-	assert.Equal(t, value{Typ: "bulk", Bulk: "Ahmed"}, s2.handleCommand(bulkValues("HGET", "users", "u1"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "ahmed"}, executeTestCommand(s2, bulkValues("GET", "admin"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "Ahmed"}, executeTestCommand(s2, bulkValues("HGET", "users", "u1"), false))
 }
 
 func TestAOFPersistFailureDoesNotChangeMemory(t *testing.T) {
@@ -39,10 +39,10 @@ func TestAOFPersistFailureDoesNotChangeMemory(t *testing.T) {
 
 	s := newServer("", 0)
 	s.aof = aof
-	reply := s.handleCommand(bulkValues("SET", "admin", "ahmed"), true)
+	reply := executeTestCommand(s, bulkValues("SET", "admin", "ahmed"), true)
 
 	assert.Equal(t, "error", reply.Typ)
-	assert.Equal(t, value{Typ: "null"}, s.handleCommand(bulkValues("GET", "admin"), false))
+	assert.Equal(t, value{Typ: "null"}, executeTestCommand(s, bulkValues("GET", "admin"), false))
 }
 
 func TestAOFReplaysTypeOverwriteAndSkipsRejectedWrite(t *testing.T) {
@@ -52,9 +52,9 @@ func TestAOFReplaysTypeOverwriteAndSkipsRejectedWrite(t *testing.T) {
 
 	s1 := newServer("", 0)
 	s1.aof = aof
-	assert.Equal(t, value{Typ: "integer", Num: 1}, s1.handleCommand(bulkValues("HSET", "shared", "field", "value"), true))
-	assert.Equal(t, value{Typ: "string", Str: "OK"}, s1.handleCommand(bulkValues("SET", "shared", "text"), true))
-	assert.Equal(t, wrongTypeReply(), s1.handleCommand(bulkValues("HSET", "shared", "ignored", "value"), true))
+	assert.Equal(t, value{Typ: "integer", Num: 1}, executeTestCommand(s1, bulkValues("HSET", "shared", "field", "value"), true))
+	assert.Equal(t, value{Typ: "string", Str: "OK"}, executeTestCommand(s1, bulkValues("SET", "shared", "text"), true))
+	assert.Equal(t, wrongTypeReply(), executeTestCommand(s1, bulkValues("HSET", "shared", "ignored", "value"), true))
 	require.NoError(t, aof.close())
 
 	replayed, err := newAOF(path)
@@ -62,8 +62,8 @@ func TestAOFReplaysTypeOverwriteAndSkipsRejectedWrite(t *testing.T) {
 	defer replayed.close()
 	s2 := newServer("", 0)
 	require.NoError(t, replayed.read(s2.applyRequest))
-	assert.Equal(t, value{Typ: "bulk", Bulk: "text"}, s2.handleCommand(bulkValues("GET", "shared"), false))
-	assert.Equal(t, wrongTypeReply(), s2.handleCommand(bulkValues("HGETALL", "shared"), false))
+	assert.Equal(t, value{Typ: "bulk", Bulk: "text"}, executeTestCommand(s2, bulkValues("GET", "shared"), false))
+	assert.Equal(t, wrongTypeReply(), executeTestCommand(s2, bulkValues("HGETALL", "shared"), false))
 }
 
 func TestConcurrentWritesMatchAOFReplay(t *testing.T) {
@@ -78,7 +78,7 @@ func TestConcurrentWritesMatchAOFReplay(t *testing.T) {
 		wg.Add(1)
 		go func(value int) {
 			defer wg.Done()
-			s1.handleCommand(bulkValues("SET", "counter", strconv.Itoa(value)), true)
+			executeTestCommand(s1, bulkValues("SET", "counter", strconv.Itoa(value)), true)
 		}(i)
 	}
 	wg.Wait()
@@ -90,7 +90,7 @@ func TestConcurrentWritesMatchAOFReplay(t *testing.T) {
 	s2 := newServer("", 0)
 	require.NoError(t, replayed.read(s2.applyRequest))
 
-	memoryValue := s1.handleCommand(bulkValues("GET", "counter"), false)
-	replayedValue := s2.handleCommand(bulkValues("GET", "counter"), false)
+	memoryValue := executeTestCommand(s1, bulkValues("GET", "counter"), false)
+	replayedValue := executeTestCommand(s2, bulkValues("GET", "counter"), false)
 	assert.Equal(t, memoryValue, replayedValue)
 }
