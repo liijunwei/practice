@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -86,6 +87,7 @@ func (s *server) acceptLoop(listener net.Listener) error {
 func (s *server) handleConnection(conn net.Conn) error {
 	resp := newResp(conn)
 	writer := newRespWriter(conn)
+	protocolVersion := 2
 
 	for {
 		request, err := resp.readRequest()
@@ -105,12 +107,73 @@ func (s *server) handleConnection(conn net.Conn) error {
 			continue
 		}
 
-		if err := writer.write(s.handleCommand(request.Array, true)); err != nil {
+		reply := s.handleCommand(request.Array, true)
+		helloReply, hello := s.handleHello(request.Array, protocolVersion)
+		if hello {
+			reply = helloReply
+			if helloReply.Typ == "map" || helloReply.Typ == "array" {
+				protocolVersion = int(helloReply.Num)
+			}
+		}
+
+		if err := writer.write(adaptReply(reply, protocolVersion)); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func (s *server) handleHello(args []value, currentVersion int) (value, bool) {
+	if len(args) == 0 || args[0].Typ != "bulk" || strings.ToUpper(args[0].Bulk) != "HELLO" {
+		return value{}, false
+	}
+	if len(args) > 2 {
+		return value{Typ: "error", Str: "ERR wrong number of arguments for 'hello' command"}, true
+	}
+
+	version := currentVersion
+	if len(args) == 2 {
+		if args[1].Typ != "bulk" {
+			return value{Typ: "error", Str: "ERR invalid protocol version"}, true
+		}
+		parsed, err := strconv.Atoi(args[1].Bulk)
+		if err != nil || (parsed != 2 && parsed != 3) {
+			return value{Typ: "error", Str: "NOPROTO unsupported protocol version"}, true
+		}
+		version = parsed
+	}
+
+	fields := []value{
+		{Typ: "bulk", Bulk: "server"},
+		{Typ: "bulk", Bulk: "redis-server-demo"},
+		{Typ: "bulk", Bulk: "version"},
+		{Typ: "bulk", Bulk: "0.1.0"},
+		{Typ: "bulk", Bulk: "proto"},
+		{Typ: "integer", Num: int64(version)},
+		{Typ: "bulk", Bulk: "id"},
+		{Typ: "integer", Num: 1},
+		{Typ: "bulk", Bulk: "mode"},
+		{Typ: "bulk", Bulk: "standalone"},
+		{Typ: "bulk", Bulk: "role"},
+		{Typ: "bulk", Bulk: "master"},
+		{Typ: "bulk", Bulk: "modules"},
+		{Typ: "array", Array: []value{}},
+	}
+	if version == 3 {
+		return value{Typ: "map", Array: fields, Num: 3}, true
+	}
+	return value{Typ: "array", Array: fields, Num: 2}, true
+}
+
+func adaptReply(reply value, protocolVersion int) value {
+	if protocolVersion == 3 && reply.Typ == "null" {
+		reply.NullKind = "resp3"
+	}
+	for i := range reply.Array {
+		reply.Array[i] = adaptReply(reply.Array[i], protocolVersion)
+	}
+	return reply
 }
 
 func (s *server) applyRequest(request value) error {

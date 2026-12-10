@@ -98,12 +98,57 @@ func TestHandlePipelinedCommands(t *testing.T) {
 	require.NoError(t, <-handleDone)
 }
 
+func TestRESP3HandshakeAndNullReply(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer clientConn.Close()
+
+	handleDone := make(chan error, 1)
+	go func() {
+		handleDone <- newServer("", 0).handleConnection(serverConn)
+	}()
+
+	client := newResp(clientConn)
+	require.NoError(t, writeRESPCommand(clientConn, "HELLO", "3"))
+	hello, err := client.read()
+	require.NoError(t, err)
+	assert.Equal(t, "map", hello.Typ)
+	assert.Contains(t, hello.Array, value{Typ: "integer", Num: 3})
+
+	require.NoError(t, writeRESPCommand(clientConn, "GET", "missing"))
+	missing, err := client.read()
+	require.NoError(t, err)
+	assert.Equal(t, value{Typ: "null", NullKind: "resp3"}, missing)
+
+	require.NoError(t, writeRESPCommand(clientConn, "HELLO", "2"))
+	hello, err = client.read()
+	require.NoError(t, err)
+	assert.Equal(t, "array", hello.Typ)
+
+	require.NoError(t, writeRESPCommand(clientConn, "GET", "missing"))
+	missing, err = client.read()
+	require.NoError(t, err)
+	assert.Equal(t, value{Typ: "null", NullKind: "bulk"}, missing)
+
+	require.NoError(t, clientConn.Close())
+	require.NoError(t, <-handleDone)
+}
+
 func bulkValues(args ...string) []value {
 	values := make([]value, 0, len(args))
 	for _, arg := range args {
 		values = append(values, value{Typ: "bulk", Bulk: arg})
 	}
 	return values
+}
+
+func writeRESPCommand(conn net.Conn, args ...string) error {
+	var command strings.Builder
+	fmt.Fprintf(&command, "*%d\r\n", len(args))
+	for _, arg := range args {
+		fmt.Fprintf(&command, "$%d\r\n%s\r\n", len(arg), arg)
+	}
+	_, err := conn.Write([]byte(command.String()))
+	return err
 }
 
 func roundTrip(t *testing.T, conn net.Conn, reader *bufio.Reader, args ...string) string {

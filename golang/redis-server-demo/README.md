@@ -24,7 +24,8 @@ https://redis.io/docs/latest/develop/reference/protocol-spec/
 
 The RESP reader and writer support every RESP2 and RESP3 data type, attributes,
 streamed strings, streamed arrays/sets/maps, pipelining, and inline commands
-with quoted and escaped arguments.
+with quoted and escaped arguments. Connections can negotiate RESP2 or RESP3
+with `HELLO 2` / `HELLO 3`.
 
 Protocol behavior is covered by property-based tests using Go's `testing/quick`
 plus fuzz tests:
