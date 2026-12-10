@@ -6,12 +6,12 @@
 
 ## 运行
 
-Gradle wrapper 会自动下载 Java 27 工具链，不需要手工切换本机 JDK：
+需要 Maven 和 Java 27。构建前请确认 `mvn -version` 显示 Java 27：
 
 ```sh
-./gradlew test
-./gradlew build
-./gradlew run
+mvn test
+mvn package
+java -jar target/redis-server-demo-0.1.0.jar
 ```
 
 服务默认监听 `localhost:6378`，并把成功的写命令写入 `database.aof`：
@@ -30,14 +30,14 @@ redis-cli -p 6378 BGREWRITEAOF
 使用空路径关闭持久化：
 
 ```sh
-./gradlew run --args="-aof="
+java -jar target/redis-server-demo-0.1.0.jar -aof ""
 ```
 
 也可以通过 `--aof /tmp/database.aof` 或 `--aof=/tmp/database.aof`
 指定其他路径。
 
-`build/libs/redis-server-demo-0.1.0.jar` 也可以在 Java 27 运行时中直接
-执行；如果本机默认 `java` 不是 27，建议使用 `./gradlew run`。
+如果本机默认 `java` 不是 27，需要把 `JAVA_HOME` 和 `PATH` 指向 Java 27
+后再运行 Maven 和 JAR。
 
 ## 支持范围
 
@@ -60,7 +60,7 @@ redis-cli -p 6378 BGREWRITEAOF
 ## 测试
 
 ```sh
-./gradlew test
+mvn test
 ```
 
 测试覆盖协议解析与编码、RESP3 协商、命令语义、并发 AOF 写入、AOF
