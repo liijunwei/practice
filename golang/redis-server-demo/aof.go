@@ -21,14 +21,9 @@ func newAOF(path string) (*aof, error) {
 }
 
 func (a *aof) write(args []value) error {
-	data, err := (value{Typ: "array", Array: args}).marshal()
-	if err != nil {
-		return err
-	}
-
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := writeFull(a.file, data); err != nil {
+	if err := writeRESP(a.file, value{Typ: "array", Array: args}); err != nil {
 		return err
 	}
 	return a.file.Sync()
@@ -65,18 +60,4 @@ func (a *aof) close() error {
 		return err
 	}
 	return a.file.Close()
-}
-
-func writeFull(writer io.Writer, data []byte) error {
-	for len(data) > 0 {
-		n, err := writer.Write(data)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return io.ErrShortWrite
-		}
-		data = data[n:]
-	}
-	return nil
 }

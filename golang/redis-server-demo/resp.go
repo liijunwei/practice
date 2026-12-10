@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"math"
@@ -57,15 +58,8 @@ func writeRESP(writer io.Writer, v value) error {
 	if err != nil {
 		return err
 	}
-
-	n, err := writer.Write(data)
-	if err != nil {
-		return err
-	}
-	if n != len(data) {
-		return io.ErrShortWrite
-	}
-	return nil
+	_, err = io.Copy(writer, bytes.NewReader(data))
+	return err
 }
 
 func (r *resp) read() (value, error) {
@@ -537,22 +531,14 @@ func (r *resp) readString(length uint64) (string, error) {
 }
 
 func (r *resp) readLine() ([]byte, int, error) {
-	var nbyte int
-	var line []byte
-	for {
-		b, err := r.reader.ReadByte()
-		if err != nil {
-			return nil, 0, err
-		}
-		nbyte++
-		if b == '\n' {
-			if len(line) == 0 || line[len(line)-1] != '\r' {
-				return nil, nbyte, fmt.Errorf("protocol error: invalid line terminator")
-			}
-			return line[:len(line)-1], nbyte, nil
-		}
-		line = append(line, b)
+	line, err := r.reader.ReadBytes('\n')
+	if err != nil {
+		return nil, 0, err
 	}
+	if len(line) < 2 || line[len(line)-2] != '\r' {
+		return nil, len(line), fmt.Errorf("protocol error: invalid line terminator")
+	}
+	return line[:len(line)-2], len(line), nil
 }
 
 func parseLength(data []byte) (uint64, error) {
@@ -684,7 +670,9 @@ func (v value) marshalCore() ([]byte, error) {
 	case "error":
 		return marshalLine(TYPE_ERROR, v.Str)
 	case "integer":
-		return []byte(fmt.Sprintf(":%d\r\n", v.Num)), nil
+		encoded := []byte{TYPE_INTEGER}
+		encoded = strconv.AppendInt(encoded, v.Num, 10)
+		return append(encoded, '\r', '\n'), nil
 	case "bulk":
 		return v.marshalString(TYPE_BULK, v.Bulk, v.Streamed)
 	case "array":
@@ -697,7 +685,8 @@ func (v value) marshalCore() ([]byte, error) {
 		}
 		return []byte("#f\r\n"), nil
 	case "double":
-		return []byte(fmt.Sprintf(",%s\r\n", formatDouble(v.Float))), nil
+		encoded := appendDouble([]byte{TYPE_DOUBLE}, v.Float)
+		return append(encoded, '\r', '\n'), nil
 	case "big number":
 		if !validBigNumber(v.Str) {
 			return nil, fmt.Errorf("invalid big number %q", v.Str)
@@ -813,7 +802,10 @@ func marshalLine(typ byte, data string) ([]byte, error) {
 	if strings.ContainsAny(data, "\r\n") {
 		return nil, fmt.Errorf("simple RESP values cannot contain CR or LF")
 	}
-	return []byte(fmt.Sprintf("%c%s\r\n", typ, data)), nil
+	encoded := make([]byte, 0, len(data)+3)
+	encoded = append(encoded, typ)
+	encoded = append(encoded, data...)
+	return append(encoded, '\r', '\n'), nil
 }
 
 func marshalNull(kind string) ([]byte, error) {
@@ -838,15 +830,15 @@ func isStringValue(v value) bool {
 	}
 }
 
-func formatDouble(number float64) string {
+func appendDouble(data []byte, number float64) []byte {
 	switch {
 	case math.IsInf(number, 1):
-		return "inf"
+		return append(data, "inf"...)
 	case math.IsInf(number, -1):
-		return "-inf"
+		return append(data, "-inf"...)
 	case math.IsNaN(number):
-		return "nan"
+		return append(data, "nan"...)
 	default:
-		return strconv.FormatFloat(number, 'g', -1, 64)
+		return strconv.AppendFloat(data, number, 'g', -1, 64)
 	}
 }

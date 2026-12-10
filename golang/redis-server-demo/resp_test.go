@@ -211,3 +211,15 @@ func TestMarshal(t *testing.T) {
 		})
 	}
 }
+
+type shortWriter struct{}
+
+func (shortWriter) Write([]byte) (int, error) {
+	return 0, nil
+}
+
+func TestWriteRESPDetectsShortWrite(t *testing.T) {
+	err := writeRESP(shortWriter{}, value{Typ: "string", Str: "OK"})
+
+	require.ErrorIs(t, err, io.ErrShortWrite)
+}
