@@ -36,7 +36,7 @@ make bench        # 基准测试
 - 这是**进程内**总线，不是跨进程消息队列；跨进程请使用 NATS JetStream / Kafka / Redis Streams 等。
 - 语义是 **at-least-once**，不是 exactly-once；handler 需要幂等。
 - 当配置的 Store 实现 `DeadLetterStore` 时，死信与 durable pending 共用同一条 WAL，可跨重启保留；否则退回内存 DLQ（有界）。事件进入 DLQ 后 durable store 即视为已确认。
-- 使用 durable 订阅时 payload 必须可 JSON 序列化；从 `FileStore` 恢复后 payload 是 `json.RawMessage`（`MemoryStore` 保留原值），请统一用 `eventbus.Decode[T]` 解码。
+- 使用 durable 订阅时 payload 必须可 JSON 序列化；`Publish` 在路由/入队前预检，失败直接返回 error。推荐 `NewJSONEvent`。从 `FileStore` 恢复后 payload 是 `json.RawMessage`（`MemoryStore` 保留原值），请统一用 `eventbus.Decode[T]` 解码。
 - `Pause` 期间发布的事件不会补投；`Unsubscribe` 会放弃尚未投递的队列（durable 事件仍留在 WAL，可恢复）。
 - handler 必须尊重 `ctx` 取消，否则强制关闭可能一直等待；不要在 handler 内调用 `Shutdown` / `Unsubscribe`。
 
@@ -516,7 +516,7 @@ BenchmarkPublishSync-10             880.2 ns/op   424 B/op   11 allocs/op
 - **每 worker 独立队列**：让 per-key 有序与并发兼得，也简化了背压；代价是缓冲按 worker 切分。
 - **retry 由 scheduler 管理，但有序分区仍等待 due**：`Scheduled` 有 ID 可取消，timer 可 stop；保证同 Key 顺序。非阻塞重试需要 per-key gate，属于后续阶段。
 - **WAL 记录 durable pending 与 dead letter**：非 durable 的成功投递不入盘；dead letter 在 Store 支持时持久化。
-- **Payload 仍是 `any`**：它是应用边界；durable 场景推荐 `NewJSONEvent`（构造时校验 JSON），handler 用 `Decode`/`DecodeInto` 显式解码。完全 schema 化需要 typed event families 或 codec 注册表。
+- **Payload 仍是 `any`**：它是应用边界；durable 场景推荐 `NewJSONEvent`（构造时校验 JSON），`Publish` 会在 store 前预检；handler 用 `Decode`/`DecodeInto` 显式解码。完全 schema 化需要 typed event families 或 codec 注册表。
 - **路由提交有一个短锁**：过滤器在锁外，plan 提交串行化；换取单一 routerState 和可测试的纯 plan。
 - **不变量用 assert，不用 error**：assert 永远开启，违反即 panic（`InvariantError`），表示库的 bug；topic/handler/JSON 等用户输入仍然返回 error。
 - **死信视为已确认**：避免毒消息无限重放；Store 支持 `DeadLetterStore` 时自动持久化，否则可用 `WithDeadLetterHandler` 外置持久化。

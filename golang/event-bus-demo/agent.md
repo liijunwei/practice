@@ -90,7 +90,7 @@
 
 ## 当前已知取舍
 
-- `Payload` 仍是 `any`；durable 场景推荐 `NewJSONEvent`，发布前必须能 JSON 序列化。
+- `Payload` 仍是 `any`；durable 场景推荐 `NewJSONEvent`，`Publish` 在路由/入队前预检 JSON。
 - 有序 retry 会等待 due，阻塞该分区；非阻塞 per-key gate 暂不做。
 - 死信在 Store 支持时持久化；内存 fallback 有界。
 - Request/Reply 仍通过私有 `_reply.` topic；它是适配器，不要继续侵入核心。

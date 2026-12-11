@@ -565,6 +565,35 @@ func TestRetryPolicyZeroValueUsesDefaults(t *testing.T) {
 	}
 }
 
+func TestDurablePublishRejectsUnserializablePayload(t *testing.T) {
+	store := NewMemoryStore()
+	bus := New(WithStore(store), WithDefaultRetry(NoRetry()))
+	t.Cleanup(func() { _ = bus.Close() })
+
+	var handled atomic.Int64
+	if _, err := bus.Subscribe("durable.json", func(_ context.Context, _ Delivery) error {
+		handled.Add(1)
+		return nil
+	}, WithDurable("worker")); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+
+	event := NewEvent("durable.json", make(chan int)).WithID("evt-bad-json")
+	_, err := bus.PublishSync(context.Background(), event)
+	if err == nil {
+		t.Fatal("expected preflight error for unserializable durable payload")
+	}
+	if !strings.Contains(err.Error(), "not JSON-serializable") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if handled.Load() != 0 {
+		t.Fatalf("handler ran %d times, want 0", handled.Load())
+	}
+	if store.Len() != 0 {
+		t.Fatalf("store pending=%d, want 0", store.Len())
+	}
+}
+
 func TestDeadLettersUseStoreDisposition(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dead.wal")
 	store, err := OpenFileStore(path)

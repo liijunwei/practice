@@ -211,7 +211,12 @@ func (b *Bus) publish(ctx context.Context, event Event, wait bool) ([]DeliveryRe
 			assert(b.store != nil, "publish: durable subscription without a store")
 		}
 	}
-	if b.store != nil && len(durableTargets) > 0 {
+	if len(durableTargets) > 0 {
+		// Fail at the publish boundary, before routing/enqueueing, rather than
+		// discovering an unserializable payload inside the store.
+		if _, err := event.PayloadBytes(); err != nil {
+			return nil, fmt.Errorf("eventbus: durable event %q payload is not JSON-serializable: %w", event.ID, err)
+		}
 		if err := b.store.Append(event, durableTargets); err != nil {
 			return nil, fmt.Errorf("eventbus: persist event %q: %w", event.ID, err)
 		}
