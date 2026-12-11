@@ -20,10 +20,10 @@ type Subscription struct {
 	workers []*worker
 	next    atomic.Uint64
 
-	active    atomic.Bool
-	stopCh    chan struct{}
-	closingCh chan struct{}
-	stopOnce  sync.Once
+	stopCh          chan struct{}
+	closingCh       chan struct{}
+	stopOnce        sync.Once
+	unsubscribeOnce sync.Once
 
 	enqueueMu sync.RWMutex
 
@@ -80,8 +80,6 @@ func newSubscription(bus *Bus, id string, seq uint64, topic string, handler Hand
 	}
 	assert(name != "", "newSubscription: empty display name")
 	assert(retry.MaxAttempts > 0, "newSubscription: retry policy has no attempts")
-	sub.active.Store(true)
-
 	perWorker := cfg.bufferSize / cfg.concurrency
 	if perWorker < 1 {
 		perWorker = 1
@@ -114,23 +112,15 @@ func (s *Subscription) Group() string { return s.spec.group }
 // part of the immutable router snapshot, not a hidden flag on this handle.
 func (s *Subscription) Paused() bool { return s.bus.router.Load().isPaused(s.spec.id) }
 
-// Active reports whether the subscription still receives events.
-func (s *Subscription) Active() bool { return s.active.Load() }
+// Active reports whether the subscription is still in the router snapshot.
+func (s *Subscription) Active() bool { return s.bus.router.Load().isActive(s.spec.id) }
 
 // Pause stops routing new events to the subscription. Already queued events are
 // still delivered. Events published while paused are not delivered later.
-func (s *Subscription) Pause() {
-	if s.active.Load() {
-		s.bus.setPaused(s.spec.id, true)
-	}
-}
+func (s *Subscription) Pause() { s.bus.setPaused(s.spec.id, true) }
 
 // Resume re-enables routing.
-func (s *Subscription) Resume() {
-	if s.active.Load() {
-		s.bus.setPaused(s.spec.id, false)
-	}
-}
+func (s *Subscription) Resume() { s.bus.setPaused(s.spec.id, false) }
 
 // Unsubscribe removes the subscription from the bus. Already queued events are
 // abandoned (and stay pending for durable subscriptions); an in-flight handler
@@ -138,17 +128,16 @@ func (s *Subscription) Resume() {
 // subscription's own handler.
 func (s *Subscription) Unsubscribe() {
 	assert(s.closingCh != nil && s.stopCh != nil, "Unsubscribe: nil lifecycle channel")
-	if !s.active.CompareAndSwap(true, false) {
-		return
-	}
-	// Wake publishers blocked on a full queue before waiting for them.
-	close(s.closingCh)
-	// Wait for enqueue calls that already passed the active check, so no send
-	// can happen after stopCh is closed.
-	s.enqueueMu.Lock()
-	s.stopOnce.Do(func() { close(s.stopCh) })
-	s.enqueueMu.Unlock()
-	s.bus.removeSubscription(s)
+	s.unsubscribeOnce.Do(func() {
+		// Wake publishers blocked on a full queue before waiting for them.
+		close(s.closingCh)
+		// Wait for enqueue calls that already passed the closing check, so no
+		// send can happen after stopCh is closed.
+		s.enqueueMu.Lock()
+		s.stopOnce.Do(func() { close(s.stopCh) })
+		s.enqueueMu.Unlock()
+		s.bus.removeSubscription(s)
+	})
 }
 
 // Stats returns a snapshot of the subscription counters.
@@ -161,7 +150,7 @@ func (s *Subscription) Stats() SubscriptionStats {
 		Group:        s.spec.group,
 		Priority:     s.spec.priority,
 		Paused:       s.Paused(),
-		Active:       s.active.Load(),
+		Active:       s.Active(),
 		Workers:      len(s.workers),
 		QueueDepth:   s.queueDepth(),
 		InFlight:     s.stats.inFlight.Load(),
@@ -204,18 +193,12 @@ func (s *Subscription) enqueue(ctx context.Context, j job) error {
 		return ErrSubscriptionClosed
 	default:
 	}
-	if !s.active.Load() {
-		return ErrSubscriptionClosed
-	}
 	s.enqueueMu.RLock()
 	defer s.enqueueMu.RUnlock()
 	select {
 	case <-s.closingCh:
 		return ErrSubscriptionClosed
 	default:
-	}
-	if !s.active.Load() {
-		return ErrSubscriptionClosed
 	}
 
 	first, spread := s.targetWorkers(j.delivery.Event)

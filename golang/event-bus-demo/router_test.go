@@ -15,11 +15,14 @@ func TestBuildPlanIsPureAndDeterministic(t *testing.T) {
 	notifier := planSub("notifier", "orders.created", "", 0, 4)
 
 	matched := []*Subscription{validatorA, validatorB, audit, notifier}
-	paused := map[string]struct{}{}
+	status := map[string]subscriptionStatus{
+		"a": subscriptionActive, "b": subscriptionActive,
+		"audit": subscriptionActive, "notifier": subscriptionActive,
+	}
 	allowed := map[string]bool{"a": true, "b": true, "audit": true, "notifier": true}
 	cursors := map[string]uint64{}
 
-	first := buildPlan(matched, paused, allowed, cursors)
+	first := buildPlan(matched, status, allowed, cursors)
 	if !first.cursorsMoved {
 		t.Fatal("group cursors should move")
 	}
@@ -39,7 +42,7 @@ func TestBuildPlanIsPureAndDeterministic(t *testing.T) {
 		t.Fatalf("unexpected targets: %v", ids(first.targets))
 	}
 
-	second := buildPlan(matched, paused, allowed, first.cursors)
+	second := buildPlan(matched, status, allowed, first.cursors)
 	if second.targets[1].spec.id != "b" {
 		t.Fatalf("second round-robin pick=%q, want b", second.targets[1].spec.id)
 	}
@@ -51,7 +54,7 @@ func TestBuildPlanSkipsPausedAndFiltered(t *testing.T) {
 	matched := []*Subscription{first, second}
 	allowed := map[string]bool{"a": true, "b": true}
 
-	plan := buildPlan(matched, map[string]struct{}{"a": {}}, allowed, nil)
+	plan := buildPlan(matched, map[string]subscriptionStatus{"a": subscriptionPaused, "b": subscriptionActive}, allowed, nil)
 	if len(plan.targets) != 1 || plan.targets[0].spec.id != "b" {
 		t.Fatalf("paused selection=%v", ids(plan.targets))
 	}
@@ -59,7 +62,7 @@ func TestBuildPlanSkipsPausedAndFiltered(t *testing.T) {
 		t.Fatalf("cursor should advance with one member: %v", plan.cursors)
 	}
 
-	plan = buildPlan(matched, nil, map[string]bool{"a": false, "b": true}, nil)
+	plan = buildPlan(matched, map[string]subscriptionStatus{"a": subscriptionActive, "b": subscriptionActive}, map[string]bool{"a": false, "b": true}, nil)
 	if len(plan.targets) != 1 || plan.targets[0].spec.id != "b" {
 		t.Fatalf("filtered selection=%v", ids(plan.targets))
 	}
@@ -67,7 +70,7 @@ func TestBuildPlanSkipsPausedAndFiltered(t *testing.T) {
 
 func TestRouterStateTransitions(t *testing.T) {
 	sub := planSub("s1", "orders.created", "", 0, 1)
-	state := newRouterState().withRegistry(newRegistry().add(sub))
+	state := newRouterState().withSubscribed(sub)
 	if state.isPaused("s1") {
 		t.Fatal("new state should not be paused")
 	}

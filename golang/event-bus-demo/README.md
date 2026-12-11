@@ -49,7 +49,7 @@ make bench        # 基准测试
 | 不可变事件 | `Event` / `Headers` 值语义，`With*` 返回副本 |
 | 显式 payload 契约 | `NewJSONEvent` 在构造时验证 JSON；`Decode` / `DecodeInto` 解码 |
 | 投递关系值 | `Delivery{Event, Attempt, SubscriptionID, SubscriptionName}` |
-| 路由快照 | `routerState`（registry + paused + cursors）+ 纯 `buildPlan` |
+| 路由快照 | `routerState`（registry + status + cursors）+ 纯 `buildPlan` |
 | 时间调度 | `Scheduled{ID,Delivery,DueAt}` + 可取消 scheduler + 可 stop `Timer` + 可注入 `Clock` |
 | 死信持久化 | `DeadLetterStore`（FileStore 与 durable pending 共用 WAL） |
 | 主题通配符 | `orders.*`（一段）、`orders.#`（任意后缀） |
@@ -234,8 +234,8 @@ if errors.Is(err, eventbus.ErrRequestTimeout) {
 
 ### 路由状态
 
-- `routerState` 是 registry + paused + queue-group cursors 的不可变快照。
-- `buildPlan` 是纯函数：输入 matched/paused/allowed/cursors，输出 targets 和新 cursors。
+- `routerState` 是 registry + active/paused status + queue-group cursors 的不可变快照；`Subscription` 不持有 active/paused 真相。
+- `buildPlan` 是纯函数：输入 matched/status/allowed/cursors，输出 targets 和新 cursors。
 - 过滤器在 router 锁外执行；若状态在求值期间变化，plan 会重算，skipped metrics 只记录一次。
 
 ### 队列组
@@ -347,7 +347,7 @@ go run ./examples/demo -scenario recovery -v   # -v 打开库日志
 | --- | --- |
 | `Publish` 持有调用方 `*Event`，调用方改 header 可能 data race | `Event` 是值；`Headers` 内部切片不导出，`With/Without` 返回副本 |
 | `Attempt` 混在事件事实里 | `Delivery{Event, Attempt, SubscriptionID, SubscriptionName}`；handler 接收 Delivery |
-| 订阅变更要清 route cache、维护 epoch | `routerState` 是不可变快照，registry/paused/cursors 一起替换 |
+| 订阅变更要清 route cache、维护 epoch | `routerState` 是不可变快照，registry/status/cursors 一起替换 |
 | pause 与 group cursor 散落在 runtime 原子量/Map | 统一进 `routerState`；`buildPlan` 是纯函数 |
 | 计数、WAL ack、死信、tracker 分散在 bus/subscription/job | `deliveryOutcome → settlement → Bus.apply` 单一路径 |
 | `time.Sleep` 把重试时间藏在栈里 | `Scheduled` 值 + 可注入 `Clock` + 单 timer scheduler |

@@ -17,7 +17,7 @@ Publish(Event)
   ├─ edge:  normalize ID/timestamp (Clock)
   ├─ pure:  registry.matching(topic)
   ├─ edge:  user filters
-  ├─ pure:  buildPlan(matched, paused, allowed, cursors) -> routePlan
+  ├─ pure:  buildPlan(matched, status, allowed, cursors) -> routePlan
   ├─ edge:  commit routePlan cursors into routerState
   ├─ edge:  WAL append (durable targets)
   └─ edge:  enqueue job{Delivery, sub, waiterID}
@@ -61,7 +61,7 @@ Bus.apply (edge)
 | --- | --- | --- |
 | `lifecycle` | closed、publisher/worker WaitGroup、stop 信号 | RWMutex + atomic + channel |
 | `routerState` (Bus.router) | 订阅、pause、group cursors | `atomic.Pointer` + `routerMu` 提交 |
-| `Subscription` | workers、队列、active、stats | channel + atomic |
+| `Subscription` | workers、队列、stats | channel + atomic |
 | `scheduler` | `Scheduled` 小顶堆、单 timer goroutine | mutex + channel |
 | `Clock` | 时间来源 | 接口注入 |
 | `waiterSet` | 同步发布的 waiter 注册表 | mutex |
@@ -83,7 +83,7 @@ Bus.apply (edge)
    - handler 接收 `Delivery`，不是 `Event`。
    - `delivery.Attempt` 是从 1 开始的投递尝试；业务 handler 不应据此改变业务语义（示例中的 flaky gateway 与 transport 重试解耦）。
 3. **路由是一个值。**
-   - `routerState` 包含 registry、paused、group cursors；订阅/暂停/游标推进都产生新快照。
+   - `routerState` 包含 registry、active/paused status、group cursors；订阅/暂停/游标推进都产生新快照。
    - `buildPlan` 是纯函数；过滤器在锁外求值，状态变化时重算，不记录重复 metrics。
 4. **内部不变量用断言，不用 error。**
    - `assert(cond, ...)` 永远开启；违反表示库的 bug，panic `InvariantError`。

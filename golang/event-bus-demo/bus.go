@@ -127,7 +127,7 @@ func (b *Bus) Subscribe(topic string, handler HandlerFunc, opts ...SubscriptionO
 	assert(sub != nil, "Subscribe: newSubscription returned nil")
 	assert(sub.spec.id == id, "Subscribe: subscription id mismatch")
 	assert(sub.spec.name != "", "Subscribe: subscription has no display name")
-	b.router.Store(state.withRegistry(current.add(sub)))
+	b.router.Store(state.withSubscribed(sub))
 	b.routerMu.Unlock()
 
 	for _, worker := range sub.workers {
@@ -307,7 +307,7 @@ func (b *Bus) targetsFor(event Event) []*Subscription {
 			b.routerMu.Unlock()
 			continue
 		}
-		plan := buildPlan(matched, state.paused, allowed, state.cursors)
+		plan := buildPlan(matched, state.status, allowed, state.cursors)
 		assert(len(plan.targets) <= len(matched), "targetsFor: plan exceeds candidates")
 		if plan.cursorsMoved {
 			b.router.Store(state.withCursors(plan.cursors))
@@ -324,6 +324,10 @@ func (b *Bus) targetsFor(event Event) []*Subscription {
 func (b *Bus) setPaused(id string, paused bool) {
 	b.routerMu.Lock()
 	state := b.router.Load()
+	if !state.has(id) {
+		b.routerMu.Unlock()
+		return
+	}
 	b.router.Store(state.withPaused(id, paused))
 	b.routerMu.Unlock()
 }
@@ -388,7 +392,7 @@ func (b *Bus) Recover(ctx context.Context) (int, error) {
 		for _, target := range record.Targets {
 			assert(target != "", "Recover: empty durable target")
 			sub := reg.durableByName(target)
-			if sub == nil || !sub.active.Load() {
+			if sub == nil {
 				b.log.Warn("durable subscription is not registered, keeping event pending",
 					"durable", target, "event_id", record.Event.ID, "topic", record.Event.Topic)
 				continue
