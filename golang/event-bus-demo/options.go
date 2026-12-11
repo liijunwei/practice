@@ -2,123 +2,8 @@ package eventbus
 
 import (
 	"log/slog"
-	"math"
-	"math/rand/v2"
 	"time"
 )
-
-// RetryPolicy controls how a failed delivery is retried. The zero value is
-// normalized to 3 attempts with exponential backoff; use NoRetry to disable
-// retries explicitly.
-type RetryPolicy struct {
-	// MaxAttempts is the total number of attempts, including the first one.
-	// 1 disables retries.
-	MaxAttempts int
-	// InitialBackoff is the wait after the first failed attempt.
-	InitialBackoff time.Duration
-	// MaxBackoff caps the exponential growth.
-	MaxBackoff time.Duration
-	// Multiplier grows the backoff after every failure; values below 1 become 2.
-	Multiplier float64
-	// Jitter randomizes each wait by +/- Jitter fraction (0..1).
-	Jitter float64
-	// RetryIf further filters retryable errors. Nil retries every error except
-	// permanent ones.
-	RetryIf func(error) bool
-}
-
-// DefaultRetryPolicy returns 3 attempts with exponential backoff and jitter.
-func DefaultRetryPolicy() RetryPolicy {
-	return RetryPolicy{
-		MaxAttempts:    3,
-		InitialBackoff: 50 * time.Millisecond,
-		MaxBackoff:     2 * time.Second,
-		Multiplier:     2,
-		Jitter:         0.2,
-	}
-}
-
-// NoRetry returns a policy that attempts every event exactly once.
-func NoRetry() RetryPolicy { return RetryPolicy{MaxAttempts: 1} }
-
-func (p RetryPolicy) normalized() RetryPolicy {
-	if p.MaxAttempts == 0 {
-		p.MaxAttempts = 3
-	}
-	if p.MaxAttempts < 0 {
-		p.MaxAttempts = 1
-	}
-	if p.InitialBackoff <= 0 {
-		p.InitialBackoff = 50 * time.Millisecond
-	}
-	if p.MaxBackoff <= 0 {
-		p.MaxBackoff = 2 * time.Second
-	}
-	if p.MaxBackoff < p.InitialBackoff {
-		p.MaxBackoff = p.InitialBackoff
-	}
-	if p.Multiplier < 1 {
-		p.Multiplier = 2
-	}
-	if p.Jitter < 0 {
-		p.Jitter = 0
-	}
-	if p.Jitter > 1 {
-		p.Jitter = 1
-	}
-	return p
-}
-
-func (p RetryPolicy) shouldRetry(err error, attempt int) bool {
-	if err == nil || attempt >= p.MaxAttempts {
-		return false
-	}
-	if IsPermanent(err) {
-		return false
-	}
-	if p.RetryIf != nil {
-		return p.RetryIf(err)
-	}
-	return true
-}
-
-// backoff returns the delay after failed attempt n (1-based).
-func (p RetryPolicy) backoff(attempt int) time.Duration {
-	d := float64(p.InitialBackoff) * math.Pow(p.Multiplier, float64(attempt-1))
-	if d > float64(p.MaxBackoff) {
-		d = float64(p.MaxBackoff)
-	}
-	if p.Jitter > 0 {
-		d *= 1 + (rand.Float64()*2-1)*p.Jitter
-	}
-	if d < float64(time.Millisecond) {
-		return time.Millisecond
-	}
-	return time.Duration(d)
-}
-
-// BackpressurePolicy decides what happens when a subscriber's queue is full.
-type BackpressurePolicy int
-
-const (
-	// BackpressureBlock waits for room (or for the caller's context to end).
-	BackpressureBlock BackpressurePolicy = iota
-	// BackpressureDrop drops the event for this subscriber and reports ErrDropped.
-	BackpressureDrop
-	// BackpressureError rejects the event and reports ErrBackpressure.
-	BackpressureError
-)
-
-func (p BackpressurePolicy) String() string {
-	switch p {
-	case BackpressureDrop:
-		return "drop"
-	case BackpressureError:
-		return "error"
-	default:
-		return "block"
-	}
-}
 
 // BusOption configures a Bus.
 type BusOption func(*busConfig)
@@ -193,7 +78,7 @@ type subscriptionConfig struct {
 	concurrency    int
 	bufferSize     int
 	ordered        bool
-	filter         func(*Event) bool
+	filter         func(Event) bool
 	retry          *RetryPolicy
 	handlerTimeout time.Duration
 	middleware     []Middleware
@@ -276,8 +161,9 @@ func WithOrdered(ordered bool) SubscriptionOption {
 	return func(c *subscriptionConfig) { c.ordered = ordered }
 }
 
-// WithFilter only delivers events for which fn returns true.
-func WithFilter(fn func(*Event) bool) SubscriptionOption {
+// WithFilter only delivers events for which fn returns true. The filter must
+// be safe for concurrent use and should be fast.
+func WithFilter(fn func(Event) bool) SubscriptionOption {
 	return func(c *subscriptionConfig) { c.filter = fn }
 }
 

@@ -194,11 +194,11 @@ func TestFileStoreSyncDisabled(t *testing.T) {
 func TestSortRecordsStable(t *testing.T) {
 	now := time.Now()
 	records := []PendingRecord{
-		{Event: &Event{ID: "b", Timestamp: now.Add(time.Second)}},
-		{Event: &Event{ID: "a", Timestamp: now}},
-		{Event: &Event{ID: "c", Timestamp: now}},
+		{Event: Event{ID: "b", Timestamp: now.Add(time.Second)}},
+		{Event: Event{ID: "a", Timestamp: now}},
+		{Event: Event{ID: "c", Timestamp: now}},
 	}
-	sortRecords(records)
+	sortPending(records)
 	want := []string{"a", "c", "b"}
 	for i := range want {
 		if records[i].Event.ID != want[i] {

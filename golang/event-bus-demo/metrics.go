@@ -11,7 +11,8 @@ type BusStats struct {
 	Delivered uint64
 	// Failed counts failed handler attempts (including ones that were retried).
 	Failed uint64
-	// Retried counts scheduled retry attempts.
+	// Retried counts retry attempts that were actually started (attempts beyond
+	// the first).
 	Retried uint64
 	// DeadLettered counts deliveries parked in the dead-letter queue.
 	DeadLettered uint64

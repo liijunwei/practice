@@ -9,7 +9,7 @@ import "context"
 //
 // Handlers may be called concurrently (depending on subscription concurrency)
 // and must be safe for concurrent use.
-type HandlerFunc func(ctx context.Context, event *Event) error
+type HandlerFunc func(ctx context.Context, event Event) error
 
 // Middleware wraps a handler. Middleware runs inside the bus with a context
 // that is cancelled when the bus is force-stopped or the handler timeout fires.

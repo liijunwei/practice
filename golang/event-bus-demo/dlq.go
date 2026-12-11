@@ -9,7 +9,7 @@ import (
 // inspection or replay instead of being lost.
 type DeadLetter struct {
 	ID               string
-	Event            *Event
+	Event            Event
 	SubscriptionID   string
 	SubscriptionName string
 	Topic            string
@@ -36,7 +36,6 @@ func newDeadLetterQueue(capacity int, onDead func(DeadLetter)) *deadLetterQueue 
 func (q *deadLetterQueue) add(dl DeadLetter) {
 	dl.ID = NewID()
 	dl.Time = time.Now()
-	dl.Event = dl.Event.Clone()
 
 	q.mu.Lock()
 	if len(q.items) >= q.capacity {
@@ -62,7 +61,6 @@ func (q *deadLetterQueue) list() []DeadLetter {
 	out := make([]DeadLetter, len(q.items))
 	for i, dl := range q.items {
 		out[i] = dl
-		out[i].Event = dl.Event.Clone()
 	}
 	return out
 }
@@ -73,7 +71,6 @@ func (q *deadLetterQueue) get(id string) (DeadLetter, bool) {
 	for _, dl := range q.items {
 		if dl.ID == id {
 			cp := dl
-			cp.Event = dl.Event.Clone()
 			return cp, true
 		}
 	}

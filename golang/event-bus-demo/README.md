@@ -2,6 +2,8 @@
 
 一个零第三方依赖的 Go 事件总线：支持通配符主题、队列组、按 Key 有序消费、同步/异步发布、重试与退避、死信队列、请求/响应、幂等去重，以及基于 WAL 的 durable 订阅与崩溃恢复。
 
+实现采用 **functional core / imperative shell**：事件与订阅快照不可变，路由/重试/WAL 编解码是纯函数，goroutine、channel、文件、时钟、随机数和计数器全部收缩到边沿。详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
 代码位于 `event-bus-demo/`，模块名 `eventbus`，只使用标准库。
 
 ```bash
@@ -43,12 +45,13 @@ make bench        # 基准测试
 
 | 能力 | API |
 | --- | --- |
+| 不可变事件 | `Event` / `Headers` 值语义，`With*` 返回副本 |
 | 主题通配符 | `orders.*`（一段）、`orders.#`（任意后缀） |
 | 队列组（竞争消费） | `WithQueueGroup("validators")` |
 | 按 Key 有序 + 并发 | `WithConcurrency(4)` + `WithOrdered(true)`（默认）+ `Event.WithKey` |
 | 同步发布 | `PublishSync` 返回每个订阅者的 `DeliveryResult` |
 | 异步发布 | `Publish`（仅等待入队/store 写入） |
-| 过滤 | `WithFilter(func(*Event) bool)` |
+| 过滤 | `WithFilter(func(Event) bool)` |
 | 中间件 | `WithMiddleware` / `WithSubscriptionMiddleware` |
 | 单次 handler 超时 | `WithHandlerTimeout` |
 | 重试策略 | `WithRetry(RetryPolicy)` / `WithDefaultRetry` |
@@ -99,7 +102,7 @@ func main() {
 	for i := 1; i <= 3; i++ {
 		name := fmt.Sprintf("validator-%d", i)
 		_, err := bus.Subscribe("orders.created",
-			func(_ context.Context, event *eventbus.Event) error {
+			func(_ context.Context, event eventbus.Event) error {
 				order, err := eventbus.Decode[Order](event)
 				if err != nil {
 					return eventbus.Permanent(err) // 数据坏了，不重试
@@ -126,7 +129,7 @@ func main() {
 	}
 
 	// 2) 需要崩溃恢复的订阅
-	sub, err := bus.Subscribe("orders.created", func(_ context.Context, event *eventbus.Event) error {
+	sub, err := bus.Subscribe("orders.created", func(_ context.Context, event eventbus.Event) error {
 		order, _ := eventbus.Decode[Order](event)
 		fmt.Println("charged", order.ID)
 		return nil
@@ -184,7 +187,7 @@ deliveries, err := bus.Recover(context.Background())
 
 ```go
 // 服务方
-bus.Subscribe("inventory.check", func(ctx context.Context, event *eventbus.Event) error {
+bus.Subscribe("inventory.check", func(ctx context.Context, event eventbus.Event) error {
 	query, _ := eventbus.Decode[Query](event)
 	return bus.Respond(ctx, event, Reply{Available: 42})
 })
@@ -202,10 +205,10 @@ if errors.Is(err, eventbus.ErrRequestTimeout) {
 
 ### 投递
 
-- 每个匹配的订阅（或队列组中的一个成员）都会拿到事件的一份浅拷贝，`Attempt` 从 1 开始递增。
+- 每个匹配的订阅（或队列组中的一个成员）都会拿到一个不可变的 `Event` 值；`Headers` 通过 copy-on-write 共享内部数据，`Attempt` 在投递副本上从 1 递增。
 - `Publish` 在事件进入每个目标队列后返回；返回 `error` 表示部分目标入队失败（`PublishError`，可用 `errors.Is` 检查 `ErrBackpressure` / `ErrDropped`）。
 - `PublishSync` 等待所有目标 settle（成功/死信/丢弃/超时），返回逐订阅的 `DeliveryResult`；handler 失败也会通过聚合错误返回。
-- `Publish` / `PublishSync` 会复制传入的 `Event` 再投递，调用方在返回后可以继续复用或修改原对象；payload 本身仍应视为不可变。
+- `Publish` / `PublishSync` 接收 `Event` 值，调用方在返回后可以继续修改自己的副本，不会影响已入队的事件；payload 本身仍应视为不可变。
 - 没有匹配订阅时返回 `nil`，并累加 `Stats().Unmatched`。
 
 ### 有序性
@@ -320,17 +323,31 @@ go run ./examples/demo -scenario recovery -v   # -v 打开库日志
 
 ---
 
+## 不可变性与 DOP 落点
+
+| 旧问题 | 现在的做法 |
+| --- | --- |
+| `Publish` 持有调用方 `*Event`，调用方改 header 可能 data race | `Event` 是值；`Headers` 内部切片不导出，`With/Without` 返回副本 |
+| 订阅变更要清 route cache、维护 epoch | `registry` 是不可变快照，订阅变更写时复制并原子替换 |
+| 计数、WAL ack、死信、tracker 分散在 bus/subscription/job | 全部收敛到 `Bus.complete`；worker 只返回 `deliveryOutcome` 值 |
+| 重试决策和 jitter 混在循环里 | `decideRetry` / `delay` 是纯函数，随机数由边沿传入 |
+| WAL 解析和文件写入耦合 | `encodeWALRecord` / `decodeWAL` / `foldWAL` 只处理 `[]byte` 与记录值 |
+
+细节见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
+---
+
 ## API 速查
 
 ```go
 // 总线
 func New(opts ...BusOption) *Bus
 func (b *Bus) Subscribe(topic string, h HandlerFunc, opts ...SubscriptionOption) (*Subscription, error)
-func (b *Bus) Publish(ctx context.Context, event *Event) error
-func (b *Bus) PublishSync(ctx context.Context, event *Event) ([]DeliveryResult, error)
+func (b *Bus) Publish(ctx context.Context, event Event) error
+func (b *Bus) PublishSync(ctx context.Context, event Event) ([]DeliveryResult, error)
 func (b *Bus) Recover(ctx context.Context) (int, error)
-func (b *Bus) Request(ctx context.Context, topic string, payload any, opts ...RequestOption) (*Event, error)
-func (b *Bus) Respond(ctx context.Context, request *Event, payload any) error
+func (b *Bus) Request(ctx context.Context, topic string, payload any, opts ...RequestOption) (Event, error)
+func (b *Bus) Respond(ctx context.Context, request Event, payload any) error
 func (b *Bus) Shutdown(ctx context.Context) error
 func (b *Bus) Close() error
 func (b *Bus) Stats() BusStats
@@ -339,10 +356,19 @@ func (b *Bus) DeadLetters() []DeadLetter
 func (b *Bus) ReplayDeadLetter(ctx context.Context, id string) error
 
 // 事件
-func NewEvent(topic string, payload any) *Event
-func Decode[T any](event *Event) (T, error)
+func NewEvent(topic string, payload any) Event
+func Decode[T any](event Event) (T, error)
 func Permanent(err error) error
 func Permanentf(format string, args ...any) error
+
+// 事件值
+func (e Event) WithID(id string) Event
+func (e Event) WithKey(key string) Event
+func (e Event) WithHeader(name, value string) Event
+func (e Event) WithAttempt(attempt int) Event
+func (h Headers) Get(name string) (string, bool)
+func (h Headers) With(name, value string) Headers
+func (h Headers) All() []Header
 
 // 订阅
 func (s *Subscription) Pause()
@@ -363,19 +389,25 @@ func OpenFileStore(path string, opts ...StoreOption) (*FileStore, error)
 
 ```text
 event-bus-demo/
-├── bus.go              # 总线、路由、发布、Recover、Request/Reply、Shutdown
-├── subscription.go     # 订阅、worker、重试循环、投递结果
-├── options.go          # 所有 Option、RetryPolicy、BackpressurePolicy
-├── event.go            # Event、ID、Decode、header
-├── topic.go            # 通配符校验与匹配
-├── middleware.go       # Handler / Middleware / Chain
-├── store.go            # Store 接口、MemoryStore、FileStore(WAL)
-├── dlq.go              # 死信队列
-├── dedupe.go           # TTL 去重缓存
-├── metrics.go          # 指标快照
-├── errors.go           # 错误类型
-├── *_test.go           # 43 个测试 + 3 个 benchmark
-└── examples/demo/      # 可运行 demo
+├── event.go             # 不可变 Event / Headers、Decode
+├── topic.go             # 纯通配符匹配
+├── retry.go             # RetryPolicy、纯 decideRetry / delay、BackpressurePolicy
+├── registry.go          # 不可变订阅快照与匹配
+├── bus.go               # 总线边沿：发布、Recover、Request/Reply、Shutdown
+├── subscription.go      # worker、重试循环、投递结果
+├── settle.go            # deliveryOutcome 与唯一状态提交点 Bus.complete
+├── wal.go               # WAL 编解码（纯）+ FileStore（边沿）
+├── store.go             # Store 接口、MemoryStore
+├── dlq.go               # 死信队列
+├── dedupe.go            # TTL 去重缓存
+├── options.go           # 配置项
+├── middleware.go        # Handler / Middleware / Chain
+├── metrics.go           # 指标快照
+├── errors.go            # 错误类型
+├── doc.go               # 包文档与架构说明
+├── ARCHITECTURE.md      # 分层、数据流、状态清单、不变量
+├── *_test.go            # 52 个测试（含纯函数测试）+ 3 个 benchmark
+└── examples/demo/       # 可运行 demo
 ```
 
 ---
@@ -391,15 +423,32 @@ make bench   # go test -run '^$' -bench . -benchmem
 覆盖点包括：通配符匹配、队列组均摊、按 Key 有序、pause/resume、unsubscribe、中间件顺序、
 重试成功/耗尽、永久错误、panic 隔离、两种背压、handler 超时、优雅关闭排空、强制关闭 + WAL 恢复、
 WAL 重开/压缩/损坏检测/torn tail/短写回滚/幂等 ack、请求响应与超时、去重、并发发布（race）、
-调用方事件所有权、指标等。当前语句覆盖率约 80%。
+调用方事件所有权、注册表并发 churn、纯重试决策/延迟、不可变 Headers、WAL 编解码/fold、指标等。当前语句覆盖率约 81%。
 
 在 Apple M4 上的参考结果（仅代表本机）：
 
 ```text
-BenchmarkPublishNoSubscribers-10    88.8 ns/op   192 B/op    4 allocs/op
-BenchmarkPublishSubscribe-10        364.3 ns/op   416 B/op    7 allocs/op
-BenchmarkPublishSync-10             757.6 ns/op   752 B/op   12 allocs/op
+BenchmarkPublishNoSubscribers-10    49.0 ns/op    32 B/op    2 allocs/op
+BenchmarkPublishSubscribe-10        368.2 ns/op   200 B/op    4 allocs/op
+BenchmarkPublishSync-10             672.7 ns/op   536 B/op    9 allocs/op
 ```
+
+---
+
+## 从旧 API 迁移
+
+| 旧 | 新 |
+| --- | --- |
+| `func(ctx, *eventbus.Event)` | `func(ctx, eventbus.Event)` |
+| `NewEvent(...) *Event` | `NewEvent(...) Event`（值） |
+| `ev.SetHeader(k, v)` | `ev = ev.WithHeader(k, v)` |
+| `ev.Clone()` | 直接传值（不需要 Clone） |
+| `bus.Request(...) (*Event, error)` | `bus.Request(...) (Event, error)` |
+| `bus.Respond(ctx, *Event, payload)` | `bus.Respond(ctx, Event, payload)` |
+| `Store.Append(*Event, targets)` | `Store.Append(Event, targets)` |
+| `eventbus.Decode[T](*Event)` | `eventbus.Decode[T](Event)` |
+
+`Event` 的导出字段可以直接读；需要派生新事件时使用 `WithID` / `WithKey` / `WithHeader` / `WithPayload` / `WithTimestamp` / `WithAttempt`。`Headers` 是不可变类型，`Get` / `All` / `With` / `Without` 都不修改原值。
 
 ---
 

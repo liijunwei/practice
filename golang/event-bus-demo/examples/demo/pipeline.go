@@ -73,7 +73,7 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	var shippingUp atomic.Bool
 
 	// 通配符订阅：能看到所有订单事件。
-	mustSubscribe(bus, "orders.#", func(_ context.Context, event *eventbus.Event) error {
+	mustSubscribe(bus, "orders.#", func(_ context.Context, event eventbus.Event) error {
 		mu.Lock()
 		audit = append(audit, event.ID)
 		mu.Unlock()
@@ -83,7 +83,7 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	// 队列组：3 个成员竞争同一批订单校验任务。
 	for i := 1; i <= 3; i++ {
 		name := fmt.Sprintf("validator-%d", i)
-		mustSubscribe(bus, "orders.created", func(_ context.Context, event *eventbus.Event) error {
+		mustSubscribe(bus, "orders.created", func(_ context.Context, event eventbus.Event) error {
 			order, err := eventbus.Decode[Order](event)
 			if err != nil {
 				return eventbus.Permanent(err)
@@ -103,7 +103,7 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	}
 
 	// Durable 订阅 + 重试：前两次模拟支付网关超时，第 3 次成功。
-	mustSubscribe(bus, "orders.created", func(_ context.Context, event *eventbus.Event) error {
+	mustSubscribe(bus, "orders.created", func(_ context.Context, event eventbus.Event) error {
 		order, err := eventbus.Decode[Order](event)
 		if err != nil {
 			return eventbus.Permanent(err)
@@ -132,7 +132,7 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	)
 
 	// 过滤订阅：只有高额订单才通知。
-	mustSubscribe(bus, "orders.created", func(_ context.Context, event *eventbus.Event) error {
+	mustSubscribe(bus, "orders.created", func(_ context.Context, event eventbus.Event) error {
 		order, err := eventbus.Decode[Order](event)
 		if err != nil {
 			return eventbus.Permanent(err)
@@ -145,14 +145,14 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 		eventbus.WithName("notifier"),
 		eventbus.WithQueueGroup("notifiers"),
 		eventbus.WithConcurrency(2),
-		eventbus.WithFilter(func(event *eventbus.Event) bool {
+		eventbus.WithFilter(func(event eventbus.Event) bool {
 			order, err := eventbus.Decode[Order](event)
 			return err == nil && order.Amount >= 50000
 		}),
 	)
 
 	// panic 隔离：风控遇到 mallory 直接 panic，不能影响其它订阅者。
-	mustSubscribe(bus, "orders.created", func(_ context.Context, event *eventbus.Event) error {
+	mustSubscribe(bus, "orders.created", func(_ context.Context, event eventbus.Event) error {
 		order, err := eventbus.Decode[Order](event)
 		if err != nil {
 			return eventbus.Permanent(err)
@@ -164,7 +164,7 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	}, eventbus.WithName("fraud"), eventbus.WithRetry(eventbus.NoRetry()))
 
 	// 用于演示死信重放：仓储离线时发货失败。
-	mustSubscribe(bus, "shipments.requested", func(_ context.Context, event *eventbus.Event) error {
+	mustSubscribe(bus, "shipments.requested", func(_ context.Context, event eventbus.Event) error {
 		if !shippingUp.Load() {
 			return errors.New("仓储系统离线")
 		}
@@ -182,7 +182,7 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	}, eventbus.WithName("shipping"), eventbus.WithRetry(eventbus.NoRetry()))
 
 	// 按 key 有序、并发消费的序号订阅。
-	mustSubscribe(bus, "seq.demo", func(_ context.Context, event *eventbus.Event) error {
+	mustSubscribe(bus, "seq.demo", func(_ context.Context, event eventbus.Event) error {
 		seq, err := eventbus.Decode[SeqEvent](event)
 		if err != nil {
 			return eventbus.Permanent(err)
@@ -195,13 +195,13 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	}, eventbus.WithName("order-seq"), eventbus.WithConcurrency(4), eventbus.WithOrdered(true))
 
 	// 幂等订阅：同一个 event ID 在窗口内只处理一次。
-	mustSubscribe(bus, "dedupe.demo", func(_ context.Context, _ *eventbus.Event) error {
+	mustSubscribe(bus, "dedupe.demo", func(_ context.Context, _ eventbus.Event) error {
 		dedupeHandled.Add(1)
 		return nil
 	}, eventbus.WithName("idempotent"), eventbus.WithDedupe(time.Minute, 128))
 
 	// 请求/响应：inventory.check 的响应方。
-	mustSubscribe(bus, "inventory.check", func(handlerCtx context.Context, event *eventbus.Event) error {
+	mustSubscribe(bus, "inventory.check", func(handlerCtx context.Context, event eventbus.Event) error {
 		query, err := eventbus.Decode[InventoryQuery](event)
 		if err != nil {
 			return eventbus.Permanent(err)
@@ -227,7 +227,7 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	for _, order := range orders {
 		event := eventbus.NewEvent("orders.created", order).WithKey(order.ID)
 		event.ID = "evt-" + order.ID
-		event.SetHeader(eventbus.HeaderSource, "demo")
+		event = event.WithHeader(eventbus.HeaderSource, "demo")
 		if err := bus.Publish(ctx, event); err != nil {
 			return fmt.Errorf("发布订单 %s 失败: %w", order.ID, err)
 		}
@@ -358,7 +358,7 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	if _, err := bus.PublishSync(ctx, dedupeEvent); err != nil {
 		return err
 	}
-	if _, err := bus.PublishSync(ctx, dedupeEvent.Clone()); err != nil {
+	if _, err := bus.PublishSync(ctx, dedupeEvent); err != nil {
 		return err
 	}
 	info("同一 event ID 连续发布两次，handler 实际执行 %d 次", dedupeHandled.Load())

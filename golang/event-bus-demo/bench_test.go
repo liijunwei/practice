@@ -26,7 +26,7 @@ func BenchmarkPublishNoSubscribers(b *testing.B) {
 func BenchmarkPublishSubscribe(b *testing.B) {
 	bus := New(WithDefaultRetry(NoRetry()))
 	defer func() { _ = bus.Close() }()
-	if _, err := bus.Subscribe("bench.deliver", func(context.Context, *Event) error {
+	if _, err := bus.Subscribe("bench.deliver", func(context.Context, Event) error {
 		return nil
 	}, WithConcurrency(4), WithBufferSize(1<<15)); err != nil {
 		b.Fatal(err)
@@ -44,7 +44,7 @@ func BenchmarkPublishSubscribe(b *testing.B) {
 func BenchmarkPublishSync(b *testing.B) {
 	bus := New(WithDefaultRetry(NoRetry()))
 	defer func() { _ = bus.Close() }()
-	if _, err := bus.Subscribe("bench.sync", func(context.Context, *Event) error {
+	if _, err := bus.Subscribe("bench.sync", func(context.Context, Event) error {
 		return nil
 	}); err != nil {
 		b.Fatal(err)

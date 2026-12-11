@@ -6,7 +6,36 @@
 // deliveries survive a crash. It stays dependency-free and uses only the
 // standard library.
 //
-// Feature overview:
+// # Architecture: functional core, imperative shell
+//
+// Data is represented by immutable values:
+//
+//   - Event and Headers are values. Every With... method returns a copy; the
+//     bus never mutates an event after Publish receives it.
+//   - registry is an immutable snapshot of subscriptions, swapped atomically.
+//   - deliveryOutcome is a value describing how one delivery ended.
+//
+// Decisions are pure functions:
+//
+//   - matchTopic and registry.matching compute routes.
+//   - decideRetry and RetryPolicy.delay decide retries and backoff.
+//   - decodeWAL, encodeWALRecord and foldWAL implement the log format.
+//
+// State and side effects live at the edges:
+//
+//   - Bus owns goroutines, channels, locks, the WAL file, the dead-letter queue
+//     and atomic counters.
+//   - Workers run handlers, then compute a deliveryOutcome. Bus.complete is the
+//     single place that turns that value into metrics, durable acknowledgements,
+//     dead letters and synchronous-publish results.
+//
+// The publish path is: normalize the value (ID/timestamp) -> read an immutable
+// registry snapshot -> apply filters, queue groups and priority (edge policy) ->
+// append to the WAL (edge) -> enqueue immutable jobs. The delivery path is:
+// worker loop -> deliveryOutcome -> Bus.complete. Keeping state transitions in
+// one place makes the core testable without goroutines or files.
+//
+// # Features
 //
 //   - Topic patterns: "orders.*.paid" and "orders.#" wildcards.
 //   - Fan-out plus queue groups (competing consumers).
@@ -20,10 +49,12 @@
 //   - Panic isolation, backpressure policies and graceful shutdown.
 //   - Atomic metrics for the bus and every subscription.
 //
-// Delivery contract: every event is delivered at least once to every matching
-// subscription that is selected at publish time. A handler must return nil to
-// acknowledge the event; any other result is retried according to the
-// subscription's RetryPolicy and then dead-lettered. Handlers should therefore
-// be idempotent. There is no exactly-once delivery; a crash can replay an
-// event whose acknowledgement was not yet persisted.
+// # Delivery contract
+//
+// Every event is delivered at least once to every matching subscription that is
+// selected at publish time. A handler must return nil to acknowledge the event;
+// any other result is retried according to the subscription's RetryPolicy and
+// then dead-lettered. Handlers should therefore be idempotent. There is no
+// exactly-once delivery; a crash can replay an event whose acknowledgement was
+// not yet persisted.
 package eventbus

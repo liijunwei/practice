@@ -1,0 +1,497 @@
+package eventbus
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// storedEvent is the on-disk shape of an event. Payload is kept as raw JSON so
+// the concrete Go type does not need to survive a restart.
+type storedEvent struct {
+	ID        string            `json:"id"`
+	Topic     string            `json:"topic"`
+	Key       string            `json:"key,omitempty"`
+	Payload   json.RawMessage   `json:"payload,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Timestamp time.Time         `json:"timestamp"`
+}
+
+func newStoredEvent(event Event) (*storedEvent, error) {
+	raw, err := event.PayloadBytes()
+	if err != nil {
+		return nil, fmt.Errorf("eventbus: encode event %q payload: %w", event.ID, err)
+	}
+	stored := &storedEvent{
+		ID:        event.ID,
+		Topic:     event.Topic,
+		Key:       event.Key,
+		Headers:   headersToMap(event.Headers),
+		Timestamp: event.Timestamp,
+	}
+	if len(raw) > 0 {
+		stored.Payload = append(json.RawMessage(nil), raw...)
+	}
+	return stored, nil
+}
+
+func (stored *storedEvent) toEvent() Event {
+	event := Event{
+		ID:        stored.ID,
+		Topic:     stored.Topic,
+		Key:       stored.Key,
+		Headers:   headersFromMap(stored.Headers),
+		Timestamp: stored.Timestamp,
+	}
+	if len(stored.Payload) > 0 {
+		event.Payload = append(json.RawMessage(nil), stored.Payload...)
+	}
+	return event
+}
+
+// walRecord is one line in the append-only log: either a put or an ack.
+type walRecord struct {
+	Op      string       `json:"op"`
+	Event   *storedEvent `json:"event,omitempty"`
+	Targets []string     `json:"targets,omitempty"`
+	ID      string       `json:"id,omitempty"`
+	Target  string       `json:"target,omitempty"`
+	Time    time.Time    `json:"time,omitempty"`
+}
+
+// walState is the pure result of decoding a WAL byte slice.
+type walState struct {
+	records    []walRecord
+	truncateAt int64
+	addNewline bool
+}
+
+// decodeWAL parses the WAL without touching the file system. A torn final
+// record is reported through truncateAt so the caller can trim it; a corrupted
+// complete record is a hard error.
+func decodeWAL(data []byte) (walState, error) {
+	state := walState{truncateAt: -1}
+	var offset int64
+	line := 0
+	for offset < int64(len(data)) {
+		remaining := data[offset:]
+		index := bytes.IndexByte(remaining, '\n')
+		complete := index >= 0
+		var raw []byte
+		var next int64
+		if complete {
+			raw = remaining[:index]
+			next = offset + int64(index) + 1
+		} else {
+			raw = remaining
+			next = int64(len(data))
+		}
+		line++
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 {
+			var record walRecord
+			if err := json.Unmarshal(trimmed, &record); err != nil {
+				if !complete {
+					// A crash mid-append can leave a partial final record. Drop it
+					// and keep everything that was fully written before it.
+					state.truncateAt = offset
+					break
+				}
+				return walState{}, fmt.Errorf("corrupt WAL at line %d: %w", line, err)
+			}
+			state.records = append(state.records, record)
+		}
+		offset = next
+	}
+	if state.truncateAt < 0 && int64(len(data)) > 0 && data[len(data)-1] != '\n' {
+		state.addNewline = true
+	}
+	return state, nil
+}
+
+// foldWAL replays records into the pending index. It is a pure function: the
+// input records are never modified and the returned map is fresh.
+func foldWAL(records []walRecord) map[string]PendingRecord {
+	index := make(map[string]PendingRecord)
+	for _, record := range records {
+		applyWALRecord(index, record)
+	}
+	return index
+}
+
+func applyWALRecord(index map[string]PendingRecord, record walRecord) {
+	switch record.Op {
+	case "put":
+		if record.Event == nil || record.Event.ID == "" {
+			return
+		}
+		event := record.Event.toEvent()
+		current, ok := index[event.ID]
+		if !ok {
+			current = PendingRecord{Event: event}
+		}
+		current.Targets = mergeTargets(current.Targets, record.Targets)
+		if len(current.Targets) == 0 {
+			delete(index, event.ID)
+			return
+		}
+		index[event.ID] = current
+
+	case "ack":
+		current, ok := index[record.ID]
+		if !ok {
+			return
+		}
+		current.Targets = withoutTarget(current.Targets, record.Target)
+		if len(current.Targets) == 0 {
+			delete(index, record.ID)
+			return
+		}
+		index[record.ID] = current
+	}
+}
+
+func loadWAL(path string) (walState, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return walState{truncateAt: -1}, nil
+	}
+	if err != nil {
+		return walState{}, fmt.Errorf("eventbus: open store %q: %w", path, err)
+	}
+	state, err := decodeWAL(data)
+	if err != nil {
+		return walState{}, fmt.Errorf("eventbus: store %q: %w", path, err)
+	}
+	return state, nil
+}
+
+// FileStore is an append-only write-ahead log of pending durable deliveries.
+// Every append is fsynced by default. Ack writes a tombstone; Compact rewrites
+// the file with only the still-pending records.
+//
+// A FileStore must be used by a single process at a time (there is no cross
+// process file lock). Long-running services should call Compact periodically
+// because acknowledged records otherwise accumulate.
+type FileStore struct {
+	mu         sync.Mutex
+	path       string
+	file       *os.File
+	pending    map[string]PendingRecord
+	syncWrites bool
+	closed     bool
+	offset     int64
+}
+
+// OpenFileStore opens (and replays) a WAL at path. Missing parent directories
+// are created.
+func OpenFileStore(path string, opts ...StoreOption) (*FileStore, error) {
+	if path == "" {
+		return nil, errors.New("eventbus: empty store path")
+	}
+	cfg := defaultFileStoreConfig()
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("eventbus: create store directory: %w", err)
+		}
+	}
+
+	state, err := loadWAL(path)
+	if err != nil {
+		return nil, err
+	}
+	if state.truncateAt >= 0 {
+		// Trim a torn final record left behind by a crash mid-append.
+		if err := os.Truncate(path, state.truncateAt); err != nil {
+			return nil, fmt.Errorf("eventbus: truncate torn store %q: %w", path, err)
+		}
+	}
+
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("eventbus: open store %q: %w", path, err)
+	}
+	if state.addNewline {
+		if _, err := file.Write([]byte("\n")); err != nil {
+			file.Close()
+			return nil, fmt.Errorf("eventbus: terminate store %q: %w", path, err)
+		}
+		if cfg.syncWrites {
+			if err := file.Sync(); err != nil {
+				file.Close()
+				return nil, fmt.Errorf("eventbus: sync store %q: %w", path, err)
+			}
+		}
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("eventbus: stat store %q: %w", path, err)
+	}
+	return &FileStore{
+		path:       path,
+		file:       file,
+		pending:    foldWAL(state.records),
+		syncWrites: cfg.syncWrites,
+		offset:     info.Size(),
+	}, nil
+}
+
+// Append implements Store.
+func (f *FileStore) Append(event Event, targets []string) error {
+	if event.ID == "" {
+		return errors.New("eventbus: event has no ID")
+	}
+	normalized, err := normalizeTargets(targets)
+	if err != nil {
+		return err
+	}
+	stored, err := newStoredEvent(event)
+	if err != nil {
+		return err
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed || f.file == nil {
+		return ErrStoreClosed
+	}
+	if err := f.writeLocked(walRecord{Op: "put", Event: stored, Targets: normalized}); err != nil {
+		return err
+	}
+	record, ok := f.pending[event.ID]
+	if !ok {
+		record = PendingRecord{Event: event}
+	}
+	record.Targets = mergeTargets(record.Targets, normalized)
+	f.pending[event.ID] = record
+	return nil
+}
+
+// Ack implements Store.
+func (f *FileStore) Ack(eventID, target string) error {
+	if eventID == "" || target == "" {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed || f.file == nil {
+		return ErrStoreClosed
+	}
+	record, ok := f.pending[eventID]
+	if !ok || !containsString(record.Targets, target) {
+		// Nothing to acknowledge: avoid writing useless tombstones.
+		return nil
+	}
+	if err := f.writeLocked(walRecord{Op: "ack", ID: eventID, Target: target}); err != nil {
+		return err
+	}
+	record.Targets = withoutTarget(record.Targets, target)
+	if len(record.Targets) == 0 {
+		delete(f.pending, eventID)
+		return nil
+	}
+	f.pending[eventID] = record
+	return nil
+}
+
+// encodeWALRecord is the pure encoder for one log line.
+func encodeWALRecord(record walRecord) ([]byte, error) {
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return nil, fmt.Errorf("eventbus: encode store record: %w", err)
+	}
+	return append(raw, '\n'), nil
+}
+
+func (f *FileStore) writeLocked(record walRecord) error {
+	record.Time = time.Now()
+	raw, err := encodeWALRecord(record)
+	if err != nil {
+		return err
+	}
+
+	written, writeErr := f.file.Write(raw)
+	if writeErr == nil && written != len(raw) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil && f.syncWrites {
+		writeErr = f.file.Sync()
+	}
+	if writeErr != nil {
+		// A short/failed append can leave a partial line that would poison the
+		// next load. Roll the file back to the last complete record.
+		if truncateErr := f.file.Truncate(f.offset); truncateErr != nil {
+			f.closed = true
+			if f.file != nil {
+				_ = f.file.Close()
+				f.file = nil
+			}
+			return fmt.Errorf("eventbus: append store %q failed (%v) and rollback failed: %w",
+				f.path, writeErr, truncateErr)
+		}
+		return fmt.Errorf("eventbus: append store %q: %w", f.path, writeErr)
+	}
+	f.offset += int64(len(raw))
+	return nil
+}
+
+// Pending implements Store.
+func (f *FileStore) Pending(ctx context.Context) ([]PendingRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	records := make([]PendingRecord, 0, len(f.pending))
+	for _, record := range f.pending {
+		records = append(records, PendingRecord{
+			Event:   record.Event,
+			Targets: append([]string(nil), record.Targets...),
+		})
+	}
+	sortPending(records)
+	return records, nil
+}
+
+// Compact rewrites the WAL with only pending records, dropping acknowledged
+// tombstones. It is safe to call while the store is open. Compaction is O(file
+// size) and stops writes while it runs, so schedule it at a quiet moment.
+func (f *FileStore) Compact() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed || f.file == nil {
+		return ErrStoreClosed
+	}
+
+	records := make([]PendingRecord, 0, len(f.pending))
+	for _, record := range f.pending {
+		records = append(records, record)
+	}
+	sortPending(records)
+
+	tmpPath := f.path + ".compact"
+	tmp, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("eventbus: create compact file: %w", err)
+	}
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+
+	writer := bufio.NewWriter(tmp)
+	for _, record := range records {
+		stored, err := newStoredEvent(record.Event)
+		if err != nil {
+			cleanup()
+			return err
+		}
+		entry := walRecord{
+			Op:      "put",
+			Event:   stored,
+			Targets: append([]string(nil), record.Targets...),
+		}
+		raw, err := encodeWALRecord(entry)
+		if err != nil {
+			cleanup()
+			return err
+		}
+		if _, err := writer.Write(raw); err != nil {
+			cleanup()
+			return fmt.Errorf("eventbus: write compact file: %w", err)
+		}
+	}
+	if err := writer.Flush(); err != nil {
+		cleanup()
+		return fmt.Errorf("eventbus: flush compact file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("eventbus: sync compact file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("eventbus: close compact file: %w", err)
+	}
+
+	// Close the old handle before renaming for portability (Windows refuses to
+	// replace an open file). If the rename fails, reopen the original file.
+	if err := f.file.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("eventbus: close store before compact: %w", err)
+	}
+	if err := os.Rename(tmpPath, f.path); err != nil {
+		_ = os.Remove(tmpPath)
+		if reopened, reopenErr := os.OpenFile(f.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); reopenErr == nil {
+			f.file = reopened
+		} else {
+			f.file = nil
+			f.closed = true
+		}
+		return fmt.Errorf("eventbus: replace store: %w", err)
+	}
+	// Best effort: make the rename durable where directory fsync is supported.
+	if dir, dirErr := os.Open(filepath.Dir(f.path)); dirErr == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+
+	file, err := os.OpenFile(f.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		f.file = nil
+		f.closed = true
+		return fmt.Errorf("eventbus: reopen compacted store: %w", err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		f.file = nil
+		f.closed = true
+		return fmt.Errorf("eventbus: stat compacted store: %w", err)
+	}
+	f.offset = info.Size()
+	f.file = file
+	return nil
+}
+
+// Close implements Store.
+func (f *FileStore) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return nil
+	}
+	f.closed = true
+	if f.file == nil {
+		return nil
+	}
+	syncErr := f.file.Sync()
+	closeErr := f.file.Close()
+	f.file = nil
+	return errors.Join(syncErr, closeErr)
+}
+
+// Len returns the number of pending events.
+func (f *FileStore) Len() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.pending)
+}
+
+// Path returns the WAL path.
+func (f *FileStore) Path() string { return f.path }

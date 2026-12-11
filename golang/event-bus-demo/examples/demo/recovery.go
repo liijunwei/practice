@@ -39,7 +39,7 @@ func runRecovery(ctx context.Context, logger *slog.Logger) error {
 	)
 
 	started := make(chan struct{}, 8)
-	if _, err := bus1.Subscribe("billing.charge", func(handlerCtx context.Context, _ *eventbus.Event) error {
+	if _, err := bus1.Subscribe("billing.charge", func(handlerCtx context.Context, _ eventbus.Event) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -102,7 +102,7 @@ func runRecovery(ctx context.Context, logger *slog.Logger) error {
 
 	var mu sync.Mutex
 	var recovered []string
-	if _, err := bus2.Subscribe("billing.charge", func(_ context.Context, event *eventbus.Event) error {
+	if _, err := bus2.Subscribe("billing.charge", func(_ context.Context, event eventbus.Event) error {
 		charge, err := eventbus.Decode[Charge](event)
 		if err != nil {
 			return eventbus.Permanent(err)

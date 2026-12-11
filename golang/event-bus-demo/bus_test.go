@@ -44,16 +44,16 @@ func waitValue[T any](t *testing.T, ch <-chan T, timeout time.Duration) T {
 
 func TestPublishSubscribe(t *testing.T) {
 	bus := testBus(t)
-	first := make(chan *Event, 1)
-	second := make(chan *Event, 1)
+	first := make(chan Event, 1)
+	second := make(chan Event, 1)
 
-	if _, err := bus.Subscribe("orders.created", func(_ context.Context, event *Event) error {
+	if _, err := bus.Subscribe("orders.created", func(_ context.Context, event Event) error {
 		first <- event
 		return nil
 	}, WithName("first")); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	if _, err := bus.Subscribe("orders.#", func(_ context.Context, event *Event) error {
+	if _, err := bus.Subscribe("orders.#", func(_ context.Context, event Event) error {
 		second <- event
 		return nil
 	}, WithName("second")); err != nil {
@@ -80,7 +80,7 @@ func TestPublishSubscribe(t *testing.T) {
 func TestWildcardAndQueueGroup(t *testing.T) {
 	bus := testBus(t)
 	var audit atomic.Int64
-	if _, err := bus.Subscribe("orders.#", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("orders.#", func(_ context.Context, _ Event) error {
 		audit.Add(1)
 		return nil
 	}); err != nil {
@@ -90,7 +90,7 @@ func TestWildcardAndQueueGroup(t *testing.T) {
 	var groupCounts [2]atomic.Int64
 	for i := range groupCounts {
 		index := i
-		_, err := bus.Subscribe("orders.created", func(_ context.Context, _ *Event) error {
+		_, err := bus.Subscribe("orders.created", func(_ context.Context, _ Event) error {
 			groupCounts[index].Add(1)
 			return nil
 		}, WithQueueGroup("validators"), WithName(fmt.Sprintf("validator-%d", i)))
@@ -121,10 +121,10 @@ func TestWildcardAndQueueGroup(t *testing.T) {
 func TestFilterAndSkippedStats(t *testing.T) {
 	bus := testBus(t)
 	var delivered atomic.Int64
-	if _, err := bus.Subscribe("numbers", func(_ context.Context, event *Event) error {
+	if _, err := bus.Subscribe("numbers", func(_ context.Context, event Event) error {
 		delivered.Add(1)
 		return nil
-	}, WithFilter(func(event *Event) bool {
+	}, WithFilter(func(event Event) bool {
 		value, _ := Decode[int](event)
 		return value%2 == 0
 	})); err != nil {
@@ -153,7 +153,7 @@ func TestOrderingPerKey(t *testing.T) {
 	}
 	var mu sync.Mutex
 	seen := make(map[string][]int)
-	if _, err := bus.Subscribe("seq.demo", func(_ context.Context, event *Event) error {
+	if _, err := bus.Subscribe("seq.demo", func(_ context.Context, event Event) error {
 		payload, err := Decode[seqPayload](event)
 		if err != nil {
 			return err
@@ -206,7 +206,7 @@ func TestOrderingPerKey(t *testing.T) {
 func TestPauseResume(t *testing.T) {
 	bus := testBus(t)
 	var delivered atomic.Int64
-	sub, err := bus.Subscribe("pause.demo", func(_ context.Context, _ *Event) error {
+	sub, err := bus.Subscribe("pause.demo", func(_ context.Context, _ Event) error {
 		delivered.Add(1)
 		return nil
 	})
@@ -236,7 +236,7 @@ func TestPauseResume(t *testing.T) {
 func TestUnsubscribe(t *testing.T) {
 	bus := testBus(t)
 	var delivered atomic.Int64
-	sub, err := bus.Subscribe("unsub.demo", func(_ context.Context, _ *Event) error {
+	sub, err := bus.Subscribe("unsub.demo", func(_ context.Context, _ Event) error {
 		delivered.Add(1)
 		return nil
 	})
@@ -268,7 +268,7 @@ func TestMiddlewareOrder(t *testing.T) {
 	}
 	mw := func(name string) Middleware {
 		return func(next HandlerFunc) HandlerFunc {
-			return func(ctx context.Context, event *Event) error {
+			return func(ctx context.Context, event Event) error {
 				record(name + "-before")
 				err := next(ctx, event)
 				record(name + "-after")
@@ -277,7 +277,7 @@ func TestMiddlewareOrder(t *testing.T) {
 		}
 	}
 	bus := testBus(t, WithMiddleware(mw("bus")))
-	if _, err := bus.Subscribe("mw.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("mw.demo", func(_ context.Context, _ Event) error {
 		record("handler")
 		return nil
 	}, WithSubscriptionMiddleware(mw("sub"))); err != nil {
@@ -303,7 +303,7 @@ func TestMiddlewareOrder(t *testing.T) {
 func TestDedupe(t *testing.T) {
 	bus := testBus(t)
 	var handled atomic.Int64
-	if _, err := bus.Subscribe("dedupe.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("dedupe.demo", func(_ context.Context, _ Event) error {
 		handled.Add(1)
 		return nil
 	}, WithDedupe(time.Minute, 100)); err != nil {
@@ -314,7 +314,7 @@ func TestDedupe(t *testing.T) {
 	if _, err := bus.PublishSync(context.Background(), event); err != nil {
 		t.Fatalf("first publish: %v", err)
 	}
-	results, err := bus.PublishSync(context.Background(), event.Clone())
+	results, err := bus.PublishSync(context.Background(), event)
 	if err != nil {
 		t.Fatalf("second publish: %v", err)
 	}
@@ -332,12 +332,12 @@ func TestDedupe(t *testing.T) {
 
 func TestSyncPublishResults(t *testing.T) {
 	bus := testBus(t, WithDefaultRetry(NoRetry()))
-	if _, err := bus.Subscribe("sync.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("sync.demo", func(_ context.Context, _ Event) error {
 		return nil
 	}, WithName("ok")); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	if _, err := bus.Subscribe("sync.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("sync.demo", func(_ context.Context, _ Event) error {
 		return Permanent(errors.New("permanent failure"))
 	}, WithName("bad")); err != nil {
 		t.Fatalf("subscribe: %v", err)
@@ -365,7 +365,7 @@ func TestSyncPublishResults(t *testing.T) {
 
 func TestRequestReply(t *testing.T) {
 	bus := testBus(t)
-	if _, err := bus.Subscribe("inventory.check", func(ctx context.Context, event *Event) error {
+	if _, err := bus.Subscribe("inventory.check", func(ctx context.Context, event Event) error {
 		sku, err := Decode[string](event)
 		if err != nil {
 			return err
@@ -406,7 +406,7 @@ func TestRequestTimeout(t *testing.T) {
 func TestConcurrentPublish(t *testing.T) {
 	bus := testBus(t)
 	var delivered atomic.Int64
-	if _, err := bus.Subscribe("concurrent.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("concurrent.demo", func(_ context.Context, _ Event) error {
 		delivered.Add(1)
 		return nil
 	}, WithConcurrency(8), WithBufferSize(1024)); err != nil {
@@ -448,42 +448,42 @@ func TestValidation(t *testing.T) {
 	if err := bus.Publish(ctx, NewEvent("orders.*", 1)); err == nil {
 		t.Fatal("expected error for wildcard publish topic")
 	}
-	if err := bus.Publish(ctx, nil); err == nil {
-		t.Fatal("expected error for nil event")
+	if err := bus.Publish(ctx, Event{}); err == nil {
+		t.Fatal("expected error for an event without a topic")
 	}
-	if _, err := bus.Subscribe("orders.#.paid", func(context.Context, *Event) error { return nil }); err == nil {
+	if _, err := bus.Subscribe("orders.#.paid", func(context.Context, Event) error { return nil }); err == nil {
 		t.Fatal("expected error for '#' in the middle")
 	}
 	if _, err := bus.Subscribe("orders", nil); err == nil {
 		t.Fatal("expected error for nil handler")
 	}
-	if _, err := bus.Subscribe("orders", func(context.Context, *Event) error { return nil }, WithDurable("d")); err == nil {
+	if _, err := bus.Subscribe("orders", func(context.Context, Event) error { return nil }, WithDurable("d")); err == nil {
 		t.Fatal("expected error for durable subscription without a store")
 	}
 
 	store := NewMemoryStore()
 	t.Cleanup(func() { _ = store.Close() })
 	durableBus := testBus(t, WithStore(store))
-	if _, err := durableBus.Subscribe("orders", func(context.Context, *Event) error { return nil }, WithDurable("d")); err != nil {
+	if _, err := durableBus.Subscribe("orders", func(context.Context, Event) error { return nil }, WithDurable("d")); err != nil {
 		t.Fatalf("durable subscribe: %v", err)
 	}
-	if _, err := durableBus.Subscribe("orders", func(context.Context, *Event) error { return nil }, WithDurable("d")); err == nil {
+	if _, err := durableBus.Subscribe("orders", func(context.Context, Event) error { return nil }, WithDurable("d")); err == nil {
 		t.Fatal("expected duplicate durable name error")
 	}
-	if _, err := durableBus.Subscribe("orders", func(context.Context, *Event) error { return nil }, WithName("n")); err != nil {
+	if _, err := durableBus.Subscribe("orders", func(context.Context, Event) error { return nil }, WithName("n")); err != nil {
 		t.Fatalf("named subscribe: %v", err)
 	}
-	if _, err := durableBus.Subscribe("orders", func(context.Context, *Event) error { return nil }, WithName("n")); err == nil {
+	if _, err := durableBus.Subscribe("orders", func(context.Context, Event) error { return nil }, WithName("n")); err == nil {
 		t.Fatal("expected duplicate name error")
 	}
 }
 
 func TestAutoIDDoesNotCollideWithNames(t *testing.T) {
 	bus := testBus(t)
-	if _, err := bus.Subscribe("ids.demo", func(context.Context, *Event) error { return nil }, WithName("sub-2")); err != nil {
+	if _, err := bus.Subscribe("ids.demo", func(context.Context, Event) error { return nil }, WithName("sub-2")); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	sub, err := bus.Subscribe("ids.demo", func(context.Context, *Event) error { return nil })
+	sub, err := bus.Subscribe("ids.demo", func(context.Context, Event) error { return nil })
 	if err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
@@ -520,8 +520,8 @@ func TestDecode(t *testing.T) {
 
 func TestPublishDoesNotMutateOrRetainCallerEvent(t *testing.T) {
 	bus := testBus(t)
-	received := make(chan *Event, 4)
-	if _, err := bus.Subscribe("ownership.demo", func(_ context.Context, event *Event) error {
+	received := make(chan Event, 4)
+	if _, err := bus.Subscribe("ownership.demo", func(_ context.Context, event Event) error {
 		time.Sleep(10 * time.Millisecond)
 		received <- event
 		return nil
@@ -529,7 +529,7 @@ func TestPublishDoesNotMutateOrRetainCallerEvent(t *testing.T) {
 		t.Fatalf("subscribe: %v", err)
 	}
 
-	caller := &Event{Topic: "ownership.demo", Headers: map[string]string{"tag": "original"}}
+	caller := Event{Topic: "ownership.demo"}.WithHeader("tag", "original")
 	if err := bus.Publish(context.Background(), caller); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
@@ -537,9 +537,9 @@ func TestPublishDoesNotMutateOrRetainCallerEvent(t *testing.T) {
 		t.Fatalf("Publish mutated the caller event: %+v", caller)
 	}
 
-	// These mutations happen after Publish returned. The delivery copy must be
+	// These changes happen after Publish returned. The delivery copy must be
 	// unaffected, and the original event must remain usable by the caller.
-	caller.SetHeader("tag", "mutated")
+	caller = caller.WithHeader("tag", "mutated")
 	caller.ID = "mutated-id"
 
 	delivered := waitValue(t, received, time.Second)
@@ -548,5 +548,64 @@ func TestPublishDoesNotMutateOrRetainCallerEvent(t *testing.T) {
 	}
 	if tag := delivered.GetHeader("tag"); tag != "original" {
 		t.Fatalf("delivered header=%q, want original", tag)
+	}
+}
+
+func TestPublishDuringRegistryChurn(t *testing.T) {
+	bus := testBus(t)
+	var delivered atomic.Int64
+	handler := func(_ context.Context, _ Event) error {
+		delivered.Add(1)
+		return nil
+	}
+
+	stop := make(chan struct{})
+	var churn sync.WaitGroup
+	churn.Add(1)
+	go func() {
+		defer churn.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			sub, err := bus.Subscribe(fmt.Sprintf("churn.%d", i%5), handler,
+				WithBufferSize(64), WithConcurrency(1))
+			if err != nil {
+				continue
+			}
+			sub.Unsubscribe()
+		}
+	}()
+
+	for i := 0; i < 300; i++ {
+		if err := bus.Publish(context.Background(), NewEvent("churn.1", i)); err != nil {
+			close(stop)
+			churn.Wait()
+			t.Fatalf("publish: %v", err)
+		}
+	}
+	close(stop)
+	churn.Wait()
+	waitIdle(t, bus, 2*time.Second)
+
+	// A final stable subscriber must still receive events after the churn.
+	got := make(chan struct{}, 1)
+	if _, err := bus.Subscribe("churn.1", func(_ context.Context, _ Event) error {
+		select {
+		case got <- struct{}{}:
+		default:
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("subscribe after churn: %v", err)
+	}
+	if err := bus.Publish(context.Background(), NewEvent("churn.1", -1)); err != nil {
+		t.Fatalf("publish after churn: %v", err)
+	}
+	waitValue(t, got, time.Second)
+	if bus.Closed() {
+		t.Fatal("bus closed during churn")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -21,33 +22,153 @@ const (
 	HeaderSource        = "eb.source"
 )
 
-// Event is the unit of delivery.
+// Header is one immutable name/value pair.
+type Header struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// Headers is an immutable set of headers. The zero value is empty and valid.
 //
-// Payload may be any value. When a durable store is used, or when Decode is
-// called, it must be JSON-serializable. After Recover from a FileStore the
-// payload is a json.RawMessage because the concrete Go type cannot survive a
-// restart; MemoryStore keeps the original in-process value. Decode works with
-// both representations, so prefer it over type assertions.
+// All mutating-looking operations return a new Headers; callers can never
+// modify a Headers value in place.
+type Headers struct {
+	pairs []Header
+}
+
+// Len returns the number of headers.
+func (h Headers) Len() int { return len(h.pairs) }
+
+// IsZero reports whether the header set is empty (used by encoding/json omitzero).
+func (h Headers) IsZero() bool { return len(h.pairs) == 0 }
+
+// Get returns the value for name and whether it was present.
+func (h Headers) Get(name string) (string, bool) {
+	for _, pair := range h.pairs {
+		if pair.Name == name {
+			return pair.Value, true
+		}
+	}
+	return "", false
+}
+
+// Value returns the value for name, or the empty string.
+func (h Headers) Value(name string) string {
+	value, _ := h.Get(name)
+	return value
+}
+
+// All returns a copy of the headers in stable insertion order.
+func (h Headers) All() []Header {
+	if len(h.pairs) == 0 {
+		return nil
+	}
+	return append([]Header(nil), h.pairs...)
+}
+
+// With returns a new Headers with name set to value. Existing keys are
+// replaced, and the original Headers is left untouched.
+func (h Headers) With(name, value string) Headers {
+	next := make([]Header, 0, len(h.pairs)+1)
+	replaced := false
+	for _, pair := range h.pairs {
+		if pair.Name == name {
+			next = append(next, Header{Name: name, Value: value})
+			replaced = true
+			continue
+		}
+		next = append(next, pair)
+	}
+	if !replaced {
+		next = append(next, Header{Name: name, Value: value})
+	}
+	return Headers{pairs: next}
+}
+
+// Without returns a new Headers without name.
+func (h Headers) Without(name string) Headers {
+	if len(h.pairs) == 0 {
+		return h
+	}
+	next := make([]Header, 0, len(h.pairs))
+	for _, pair := range h.pairs {
+		if pair.Name != name {
+			next = append(next, pair)
+		}
+	}
+	return Headers{pairs: next}
+}
+
+// MarshalJSON encodes the headers as a JSON object.
+func (h Headers) MarshalJSON() ([]byte, error) {
+	object := make(map[string]string, len(h.pairs))
+	for _, pair := range h.pairs {
+		object[pair.Name] = pair.Value
+	}
+	return json.Marshal(object)
+}
+
+// UnmarshalJSON decodes a JSON object into Headers. Keys are sorted so the
+// resulting value is deterministic.
+func (h *Headers) UnmarshalJSON(data []byte) error {
+	var object map[string]string
+	if err := json.Unmarshal(data, &object); err != nil {
+		return err
+	}
+	h.pairs = headersFromMap(object).pairs
+	return nil
+}
+
+func headersFromMap(object map[string]string) Headers {
+	if len(object) == 0 {
+		return Headers{}
+	}
+	names := make([]string, 0, len(object))
+	for name := range object {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	pairs := make([]Header, 0, len(names))
+	for _, name := range names {
+		pairs = append(pairs, Header{Name: name, Value: object[name]})
+	}
+	return Headers{pairs: pairs}
+}
+
+func headersToMap(headers Headers) map[string]string {
+	if len(headers.pairs) == 0 {
+		return nil
+	}
+	object := make(map[string]string, len(headers.pairs))
+	for _, pair := range headers.pairs {
+		object[pair.Name] = pair.Value
+	}
+	return object
+}
+
+// Event is an immutable value describing one message.
+//
+// Events are passed by value. With* methods return a modified copy and never
+// mutate the receiver. Payload is shared between copies and must therefore be
+// treated as immutable by handlers and publishers.
 type Event struct {
-	ID        string            `json:"id"`
-	Topic     string            `json:"topic"`
-	Key       string            `json:"key,omitempty"`
-	Payload   any               `json:"payload,omitempty"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	Timestamp time.Time         `json:"timestamp"`
-	// Attempt is set by the bus before each delivery attempt. Handlers can use
-	// it to log or to implement attempt-aware behavior; it is not persisted.
+	ID        string    `json:"id"`
+	Topic     string    `json:"topic"`
+	Key       string    `json:"key,omitempty"`
+	Payload   any       `json:"payload,omitempty"`
+	Headers   Headers   `json:"headers,omitzero"`
+	Timestamp time.Time `json:"timestamp"`
+	// Attempt is set by the bus on the copy passed to each delivery attempt.
 	Attempt int `json:"attempt,omitempty"`
 }
 
-// NewEvent creates an event with a generated ID, the current timestamp and an
-// empty header map.
-func NewEvent(topic string, payload any) *Event {
-	return &Event{
+// NewEvent creates an event with a generated ID, the current timestamp and no
+// headers.
+func NewEvent(topic string, payload any) Event {
+	return Event{
 		ID:        NewID(),
 		Topic:     topic,
 		Payload:   payload,
-		Headers:   make(map[string]string, 2),
 		Timestamp: time.Now(),
 	}
 }
@@ -65,68 +186,72 @@ func NewID() string {
 		strconv.FormatUint(fallbackID.Add(1), 36)
 }
 
-// Clone returns a shallow copy of the event with an independent header map.
-// The payload itself is shared; handlers must treat payloads as immutable.
-func (e *Event) Clone() *Event {
-	if e == nil {
-		return nil
-	}
-	cp := *e
-	cp.Headers = make(map[string]string, len(e.Headers))
-	for k, v := range e.Headers {
-		cp.Headers[k] = v
-	}
-	return &cp
-}
-
-// SetHeader sets a header and returns the event for chaining.
-func (e *Event) SetHeader(key, value string) *Event {
-	if e.Headers == nil {
-		e.Headers = make(map[string]string, 2)
-	}
-	e.Headers[key] = value
+// WithID returns a copy with the given ID.
+func (e Event) WithID(id string) Event {
+	e.ID = id
 	return e
 }
 
-// GetHeader returns the header value or the empty string.
-func (e *Event) GetHeader(key string) string {
-	if e == nil {
-		return ""
-	}
-	return e.Headers[key]
+// WithTopic returns a copy with the given topic.
+func (e Event) WithTopic(topic string) Event {
+	e.Topic = topic
+	return e
 }
 
-// WithHeader is an alias of SetHeader, convenient inside NewEvent chains.
-func (e *Event) WithHeader(key, value string) *Event { return e.SetHeader(key, value) }
-
-// WithKey sets the ordering/partition key and returns the event for chaining.
-func (e *Event) WithKey(key string) *Event {
+// WithKey returns a copy with the ordering/partition key set.
+func (e Event) WithKey(key string) Event {
 	e.Key = key
 	return e
 }
 
+// WithPayload returns a copy with the given payload. The payload itself is
+// shared, not deep-copied.
+func (e Event) WithPayload(payload any) Event {
+	e.Payload = payload
+	return e
+}
+
+// WithHeader returns a copy with one header set.
+func (e Event) WithHeader(name, value string) Event {
+	e.Headers = e.Headers.With(name, value)
+	return e
+}
+
+// WithTimestamp returns a copy with the given timestamp.
+func (e Event) WithTimestamp(timestamp time.Time) Event {
+	e.Timestamp = timestamp
+	return e
+}
+
+// WithAttempt returns a copy with the delivery attempt set. The bus uses this
+// on the copy handed to each handler attempt.
+func (e Event) WithAttempt(attempt int) Event {
+	e.Attempt = attempt
+	return e
+}
+
+// GetHeader returns the named header or the empty string.
+func (e Event) GetHeader(name string) string { return e.Headers.Value(name) }
+
 // PayloadBytes returns the JSON representation of the payload. A nil payload
 // returns nil bytes. json.RawMessage and []byte are treated as pre-encoded
 // JSON; string values are JSON-quoted like any other scalar.
-func (e *Event) PayloadBytes() ([]byte, error) {
-	if e == nil {
-		return nil, errors.New("eventbus: nil event")
-	}
-	switch p := e.Payload.(type) {
+func (e Event) PayloadBytes() ([]byte, error) {
+	switch payload := e.Payload.(type) {
 	case nil:
 		return nil, nil
 	case json.RawMessage:
-		return append([]byte(nil), p...), nil
+		return append([]byte(nil), payload...), nil
 	case []byte:
-		return append([]byte(nil), p...), nil
+		return append([]byte(nil), payload...), nil
 	case string:
-		raw, err := json.Marshal(p)
+		raw, err := json.Marshal(payload)
 		if err != nil {
 			return nil, fmt.Errorf("eventbus: encode payload: %w", err)
 		}
 		return raw, nil
 	default:
-		raw, err := json.Marshal(p)
+		raw, err := json.Marshal(payload)
 		if err != nil {
 			return nil, fmt.Errorf("eventbus: encode payload: %w", err)
 		}
@@ -135,27 +260,25 @@ func (e *Event) PayloadBytes() ([]byte, error) {
 }
 
 // Decode unmarshals the event payload into T. It works for payloads that are
-// typed values, []byte, strings or json.RawMessage (as produced by Recover).
-func Decode[T any](e *Event) (T, error) {
+// typed values, []byte, strings or json.RawMessage (as produced by Recover from
+// a FileStore).
+func Decode[T any](event Event) (T, error) {
 	var out T
-	if e == nil {
-		return out, errors.New("eventbus: nil event")
-	}
-	switch p := e.Payload.(type) {
+	switch payload := event.Payload.(type) {
 	case nil:
 		return out, errors.New("eventbus: event has no payload")
 	case json.RawMessage:
-		if err := json.Unmarshal(p, &out); err != nil {
+		if err := json.Unmarshal(payload, &out); err != nil {
 			return out, fmt.Errorf("eventbus: decode payload: %w", err)
 		}
 		return out, nil
 	case []byte:
-		if err := json.Unmarshal(p, &out); err != nil {
+		if err := json.Unmarshal(payload, &out); err != nil {
 			return out, fmt.Errorf("eventbus: decode payload: %w", err)
 		}
 		return out, nil
 	}
-	raw, err := json.Marshal(e.Payload)
+	raw, err := json.Marshal(event.Payload)
 	if err != nil {
 		return out, fmt.Errorf("eventbus: encode payload for decode: %w", err)
 	}

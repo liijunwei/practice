@@ -15,7 +15,7 @@ import (
 func TestRetryThenSuccess(t *testing.T) {
 	bus := testBus(t)
 	var attempts atomic.Int32
-	if _, err := bus.Subscribe("retry.demo", func(_ context.Context, event *Event) error {
+	if _, err := bus.Subscribe("retry.demo", func(_ context.Context, event Event) error {
 		attempt := attempts.Add(1)
 		if attempt < 3 {
 			return fmt.Errorf("transient failure %d for %s", attempt, event.ID)
@@ -48,7 +48,7 @@ func TestDeadLetterAfterRetriesAndReplay(t *testing.T) {
 	var shouldFail atomic.Bool
 	shouldFail.Store(true)
 	var delivered atomic.Int64
-	if _, err := bus.Subscribe("dlq.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("dlq.demo", func(_ context.Context, _ Event) error {
 		if shouldFail.Load() {
 			return errors.New("service unavailable")
 		}
@@ -97,7 +97,7 @@ func TestDeadLetterAfterRetriesAndReplay(t *testing.T) {
 func TestPermanentErrorSkipsRetries(t *testing.T) {
 	bus := testBus(t)
 	var attempts atomic.Int32
-	if _, err := bus.Subscribe("perm.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("perm.demo", func(_ context.Context, _ Event) error {
 		attempts.Add(1)
 		return Permanent(errors.New("invalid payload"))
 	}); err != nil {
@@ -116,12 +116,12 @@ func TestPermanentErrorSkipsRetries(t *testing.T) {
 
 func TestPanicIsolation(t *testing.T) {
 	bus := testBus(t)
-	if _, err := bus.Subscribe("panic.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("panic.demo", func(_ context.Context, _ Event) error {
 		panic("boom")
 	}, WithName("panicky")); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	if _, err := bus.Subscribe("healthy.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("healthy.demo", func(_ context.Context, _ Event) error {
 		return nil
 	}); err != nil {
 		t.Fatalf("subscribe: %v", err)
@@ -149,7 +149,7 @@ func TestBackpressureDrop(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(gate) }) }
 	t.Cleanup(release)
 	started := make(chan struct{}, 1)
-	if _, err := bus.Subscribe("bp.drop", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("bp.drop", func(_ context.Context, _ Event) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -190,7 +190,7 @@ func TestBackpressureBlockRespectsContext(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(gate) }) }
 	t.Cleanup(release)
 	started := make(chan struct{}, 1)
-	if _, err := bus.Subscribe("bp.block", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("bp.block", func(_ context.Context, _ Event) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -221,7 +221,7 @@ func TestBackpressureBlockRespectsContext(t *testing.T) {
 
 func TestHandlerTimeout(t *testing.T) {
 	bus := testBus(t)
-	if _, err := bus.Subscribe("timeout.demo", func(ctx context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("timeout.demo", func(ctx context.Context, _ Event) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}, WithHandlerTimeout(10*time.Millisecond), WithRetry(NoRetry())); err != nil {
@@ -239,7 +239,7 @@ func TestHandlerTimeout(t *testing.T) {
 func TestShutdownDrainsQueue(t *testing.T) {
 	bus := New()
 	var delivered atomic.Int64
-	if _, err := bus.Subscribe("drain.demo", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("drain.demo", func(_ context.Context, _ Event) error {
 		time.Sleep(time.Millisecond)
 		delivered.Add(1)
 		return nil
@@ -281,7 +281,7 @@ func TestForcedShutdownKeepsDurableEventsPending(t *testing.T) {
 	}
 	bus := New(WithStore(store), WithDefaultRetry(NoRetry()))
 	started := make(chan struct{}, 1)
-	if _, err := bus.Subscribe("billing.charge", func(ctx context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("billing.charge", func(ctx context.Context, _ Event) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -325,7 +325,7 @@ func TestForcedShutdownKeepsDurableEventsPending(t *testing.T) {
 	bus2 := New(WithStore(reopened), WithDefaultRetry(NoRetry()))
 	t.Cleanup(func() { _ = bus2.Close() })
 	delivered := make(chan string, events)
-	if _, err := bus2.Subscribe("billing.charge", func(_ context.Context, event *Event) error {
+	if _, err := bus2.Subscribe("billing.charge", func(_ context.Context, event Event) error {
 		delivered <- event.ID
 		return nil
 	}, WithDurable("billing")); err != nil {
@@ -363,7 +363,7 @@ func TestNoSubscribers(t *testing.T) {
 
 func TestSubscriptionStats(t *testing.T) {
 	bus := testBus(t)
-	sub, err := bus.Subscribe("stats.demo", func(_ context.Context, _ *Event) error {
+	sub, err := bus.Subscribe("stats.demo", func(_ context.Context, _ Event) error {
 		return nil
 	}, WithName("stats-sub"), WithQueueGroup("g"), WithPriority(5))
 	if err != nil {
@@ -388,7 +388,7 @@ func TestDurableRejectedByBackpressureStaysPending(t *testing.T) {
 
 	gate := make(chan struct{})
 	started := make(chan struct{}, 1)
-	if _, err := bus.Subscribe("durable.bp", func(_ context.Context, _ *Event) error {
+	if _, err := bus.Subscribe("durable.bp", func(_ context.Context, _ Event) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -442,7 +442,7 @@ func TestUnsubscribeUnblocksBlockedPublisher(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(gate) }) }
 	t.Cleanup(release)
 	started := make(chan struct{}, 1)
-	sub, err := bus.Subscribe("unblock.demo", func(_ context.Context, _ *Event) error {
+	sub, err := bus.Subscribe("unblock.demo", func(_ context.Context, _ Event) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -514,7 +514,7 @@ func TestBackpressureDropUsesIdleWorkers(t *testing.T) {
 	}
 
 	var delivered atomic.Int64
-	if _, err := bus.Subscribe("spread.demo", func(_ context.Context, event *Event) error {
+	if _, err := bus.Subscribe("spread.demo", func(_ context.Context, event Event) error {
 		if event.Key == key1 {
 			select {
 			case started <- struct{}{}:
