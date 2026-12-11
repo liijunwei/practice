@@ -425,16 +425,16 @@ func (s *Subscription) deliver(j job) deliveryOutcome {
 		// The retry is a value in the scheduler, not a sleep hidden in this
 		// goroutine. Ordered subscriptions still await its due time so that a
 		// keyed partition preserves order; the wait is observable and injectable.
-		scheduled := Scheduled{
-			Delivery: delivery,
-			DueAt:    s.bus.clock.Now().Add(decision.Delay),
-		}
-		ready := s.bus.scheduler.Schedule(scheduled)
+		wait := s.bus.scheduler.Schedule(delivery, s.bus.clock.Now().Add(decision.Delay))
 		select {
-		case <-ready:
+		case <-wait.Due:
+		case <-wait.Canceled:
+			return abandonedOutcome(attempt, failures, ErrBusClosed, lastFailure)
 		case <-s.bus.lifecycle.runCtx.Done():
+			s.bus.scheduler.Cancel(wait.ID)
 			return abandonedOutcome(attempt, failures, ErrBusClosed, lastFailure)
 		case <-s.stopCh:
+			s.bus.scheduler.Cancel(wait.ID)
 			return abandonedOutcome(attempt, failures, ErrSubscriptionClosed, lastFailure)
 		}
 	}

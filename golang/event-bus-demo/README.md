@@ -50,7 +50,7 @@ make bench        # 基准测试
 | 显式 payload 契约 | `NewJSONEvent` 在构造时验证 JSON；`Decode` / `DecodeInto` 解码 |
 | 投递关系值 | `Delivery{Event, Attempt, SubscriptionID, SubscriptionName}` |
 | 路由快照 | `routerState`（registry + paused + cursors）+ 纯 `buildPlan` |
-| 时间调度 | `Scheduled` 值 + 可注入 `Clock` + 单 timer scheduler |
+| 时间调度 | `Scheduled{ID,Delivery,DueAt}` + 可取消 scheduler + 可 stop `Timer` + 可注入 `Clock` |
 | 死信持久化 | `DeadLetterStore`（FileStore 与 durable pending 共用 WAL） |
 | 主题通配符 | `orders.*`（一段）、`orders.#`（任意后缀） |
 | 队列组（竞争消费） | `WithQueueGroup("validators")` |
@@ -398,8 +398,8 @@ type Delivery struct {
 type HandlerFunc func(ctx context.Context, delivery Delivery) error
 
 // 时间 / 运行时策略
-type Scheduled struct { Delivery Delivery; DueAt time.Time }
-type Clock interface { Now() time.Time; After(time.Duration) <-chan time.Time }
+type Scheduled struct { ID ScheduleID; Delivery Delivery; DueAt time.Time }
+type Clock interface { Now() time.Time; NewTimer(time.Duration) Timer }
 type RuntimePolicy struct { Concurrency, BufferSize int; Backpressure BackpressurePolicy }
 
 // 事件值
@@ -514,7 +514,7 @@ BenchmarkPublishSync-10             880.2 ns/op   424 B/op   11 allocs/op
 
 - **单进程、无 broker**：换来零依赖、低延迟、启动即用；代价是不能跨进程/跨机器。
 - **每 worker 独立队列**：让 per-key 有序与并发兼得，也简化了背压；代价是缓冲按 worker 切分。
-- **retry 由 scheduler 管理，但有序分区仍等待 due**：保证同 Key 顺序；非阻塞重试需要 per-key gate，属于后续阶段。
+- **retry 由 scheduler 管理，但有序分区仍等待 due**：`Scheduled` 有 ID 可取消，timer 可 stop；保证同 Key 顺序。非阻塞重试需要 per-key gate，属于后续阶段。
 - **WAL 记录 durable pending 与 dead letter**：非 durable 的成功投递不入盘；dead letter 在 Store 支持时持久化。
 - **Payload 仍是 `any`**：它是应用边界；durable 场景推荐 `NewJSONEvent`（构造时校验 JSON），handler 用 `Decode`/`DecodeInto` 显式解码。完全 schema 化需要 typed event families 或 codec 注册表。
 - **路由提交有一个短锁**：过滤器在锁外，plan 提交串行化；换取单一 routerState 和可测试的纯 plan。

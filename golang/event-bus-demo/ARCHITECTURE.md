@@ -88,10 +88,11 @@ Bus.apply (edge)
 4. **内部不变量用断言，不用 error。**
    - `assert(cond, ...)` 永远开启；违反表示库的 bug，panic `InvariantError`。
    - 用户输入、I/O 错误、关闭状态仍然走 error，避免把正常失败变成崩溃。
-5. **时间是值。**
-   - retry 变成 `Scheduled{Delivery, DueAt}`，由单 timer goroutine 管理。
-   - `Clock` 可注入；测试可以 `Advance`，不需要真实 sleep。
-   - 严格 per-key 顺序仍要求 worker 等待 retry due；但等待的对象是可观察的 scheduler，而不是 `time.Sleep`。
+5. **时间是值，且有身份。**
+   - retry 变成 `Scheduled{ID, Delivery, DueAt}`，由单 timer goroutine 管理。
+   - `Cancel(ScheduleID)` 可从 heap 移除；due/canceled channel 互斥。
+   - `Clock` 提供可 stop 的 `Timer`，可注入；测试可以 `Advance`，不需要真实 sleep。
+   - 严格 per-key 顺序仍要求 worker 等待 retry due；但等待的对象可观察、可取消，而不是 `time.Sleep`。
 6. **结算是值。**
    - `deliveryOutcome` → `settlement` → `apply`。
    - `InFlight` 在 apply 的 defer 中最后递减，归零表示所有边沿效果已完成。

@@ -8,8 +8,27 @@ import (
 )
 
 type manualWaiter struct {
-	at time.Time
-	ch chan time.Time
+	at      time.Time
+	ch      chan time.Time
+	stopped bool
+	fired   bool
+}
+
+type manualTimer struct {
+	clock  *manualClock
+	waiter *manualWaiter
+}
+
+func (t *manualTimer) C() <-chan time.Time { return t.waiter.ch }
+
+func (t *manualTimer) Stop() bool {
+	t.clock.mu.Lock()
+	defer t.clock.mu.Unlock()
+	if t.waiter.stopped || t.waiter.fired {
+		return false
+	}
+	t.waiter.stopped = true
+	return true
 }
 
 type manualClock struct {
@@ -28,12 +47,13 @@ func (c *manualClock) Now() time.Time {
 	return c.now
 }
 
-func (c *manualClock) After(d time.Duration) <-chan time.Time {
+func (c *manualClock) NewTimer(d time.Duration) Timer {
 	ch := make(chan time.Time, 1)
 	c.mu.Lock()
-	c.waiters = append(c.waiters, &manualWaiter{at: c.now.Add(d), ch: ch})
+	waiter := &manualWaiter{at: c.now.Add(d), ch: ch}
+	c.waiters = append(c.waiters, waiter)
 	c.mu.Unlock()
-	return ch
+	return &manualTimer{clock: c, waiter: waiter}
 }
 
 func (c *manualClock) Advance(d time.Duration) {
@@ -43,7 +63,11 @@ func (c *manualClock) Advance(d time.Duration) {
 	remaining := c.waiters[:0]
 	var due []*manualWaiter
 	for _, waiter := range c.waiters {
+		if waiter.stopped {
+			continue
+		}
 		if !waiter.at.After(now) {
+			waiter.fired = true
 			due = append(due, waiter)
 			continue
 		}
@@ -62,7 +86,13 @@ func (c *manualClock) Advance(d time.Duration) {
 func (c *manualClock) waiterCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.waiters)
+	count := 0
+	for _, waiter := range c.waiters {
+		if !waiter.stopped {
+			count++
+		}
+	}
+	return count
 }
 
 func waitForCondition(t *testing.T, timeout time.Duration, condition func() bool, message string) {
@@ -84,28 +114,35 @@ func TestSchedulerFiresScheduledValue(t *testing.T) {
 	t.Cleanup(scheduler.close)
 
 	dueAt := clock.Now().Add(10 * time.Millisecond)
-	ready := scheduler.Schedule(Scheduled{
-		Delivery: Delivery{Event: NewEvent("scheduled.demo", nil), Attempt: 2},
-		DueAt:    dueAt,
-	})
+	wait := scheduler.Schedule(Delivery{Event: NewEvent("scheduled.demo", nil), Attempt: 2}, dueAt)
 	if scheduler.pendingCount() != 1 {
 		t.Fatalf("pending=%d, want 1", scheduler.pendingCount())
 	}
 	select {
-	case <-ready:
+	case <-wait.Due:
 		t.Fatal("retry fired before its due time")
 	default:
 	}
-	if snapshot := scheduler.snapshot(); len(snapshot) != 1 || !snapshot[0].DueAt.Equal(dueAt) {
+	select {
+	case <-wait.Canceled:
+		t.Fatal("retry was canceled before its due time")
+	default:
+	}
+	if snapshot := scheduler.snapshot(); len(snapshot) != 1 || !snapshot[0].DueAt.Equal(dueAt) || snapshot[0].ID != wait.ID {
 		t.Fatalf("snapshot=%+v", snapshot)
 	}
 
 	waitForCondition(t, time.Second, func() bool { return clock.waiterCount() > 0 }, "scheduler did not register a timer")
 	clock.Advance(10 * time.Millisecond)
 	select {
-	case <-ready:
+	case <-wait.Due:
 	case <-time.After(time.Second):
 		t.Fatal("scheduled retry did not fire")
+	}
+	select {
+	case <-wait.Canceled:
+		t.Fatal("fired retry was also canceled")
+	default:
 	}
 	if scheduler.pendingCount() != 0 || len(scheduler.snapshot()) != 0 {
 		t.Fatalf("scheduler still pending: %d", scheduler.pendingCount())
@@ -117,13 +154,48 @@ func TestSchedulerCloseReleasesWaiters(t *testing.T) {
 	scheduler := newScheduler(clock)
 	scheduler.start()
 
-	ready := scheduler.Schedule(Scheduled{Delivery: Delivery{Event: NewEvent("scheduler.close", nil)}, DueAt: clock.Now().Add(time.Hour)})
+	wait := scheduler.Schedule(Delivery{Event: NewEvent("scheduler.close", nil)}, clock.Now().Add(time.Hour))
 	scheduler.close()
 	select {
-	case <-ready:
+	case <-wait.Canceled:
 	case <-time.After(time.Second):
-		t.Fatal("closing the scheduler did not release the waiter")
+		t.Fatal("closing the scheduler did not cancel the waiter")
 	}
+	select {
+	case <-wait.Due:
+		t.Fatal("closing the scheduler also fired the waiter")
+	default:
+	}
+}
+
+func TestSchedulerCancel(t *testing.T) {
+	clock := newManualClock(time.Unix(0, 0))
+	scheduler := newScheduler(clock)
+	scheduler.start()
+	t.Cleanup(scheduler.close)
+
+	wait := scheduler.Schedule(Delivery{Event: NewEvent("scheduler.cancel", nil)}, clock.Now().Add(time.Hour))
+	waitForCondition(t, time.Second, func() bool { return clock.waiterCount() > 0 }, "scheduler did not register a timer")
+	if !scheduler.Cancel(wait.ID) {
+		t.Fatal("Cancel returned false for a pending schedule")
+	}
+	select {
+	case <-wait.Canceled:
+	case <-time.After(time.Second):
+		t.Fatal("Cancel did not close the canceled channel")
+	}
+	select {
+	case <-wait.Due:
+		t.Fatal("Cancel also fired the retry")
+	default:
+	}
+	if scheduler.pendingCount() != 0 || len(scheduler.snapshot()) != 0 {
+		t.Fatalf("cancelled schedule still pending: %d", scheduler.pendingCount())
+	}
+	if scheduler.Cancel(wait.ID) {
+		t.Fatal("Cancel should be idempotent and return false the second time")
+	}
+	waitForCondition(t, time.Second, func() bool { return clock.waiterCount() == 0 }, "cancelled schedule left a live timer")
 }
 
 func TestBusRetryUsesInjectedClock(t *testing.T) {
