@@ -5,7 +5,6 @@ import (
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // Subscription is the runtime handle for one registration. It owns the edge
@@ -21,7 +20,6 @@ type Subscription struct {
 	workers []*worker
 	next    atomic.Uint64
 
-	paused    atomic.Bool
 	active    atomic.Bool
 	stopCh    chan struct{}
 	closingCh chan struct{}
@@ -35,7 +33,7 @@ type Subscription struct {
 
 type worker struct {
 	sub *Subscription
-	ch  chan *job
+	ch  chan job
 }
 
 func newSubscription(bus *Bus, id string, seq uint64, topic string, handler HandlerFunc, cfg subscriptionConfig) *Subscription {
@@ -83,7 +81,7 @@ func newSubscription(bus *Bus, id string, seq uint64, topic string, handler Hand
 	}
 	sub.workers = make([]*worker, cfg.concurrency)
 	for i := range sub.workers {
-		sub.workers[i] = &worker{sub: sub, ch: make(chan *job, perWorker)}
+		sub.workers[i] = &worker{sub: sub, ch: make(chan job, perWorker)}
 	}
 	return sub
 }
@@ -103,18 +101,27 @@ func (s *Subscription) Durable() string { return s.spec.durable }
 // Group returns the queue group, if any.
 func (s *Subscription) Group() string { return s.spec.group }
 
-// Paused reports whether the subscription is currently paused.
-func (s *Subscription) Paused() bool { return s.paused.Load() }
+// Paused reports whether the subscription is currently paused. Pause state is
+// part of the immutable router snapshot, not a hidden flag on this handle.
+func (s *Subscription) Paused() bool { return s.bus.router.Load().isPaused(s.spec.id) }
 
 // Active reports whether the subscription still receives events.
 func (s *Subscription) Active() bool { return s.active.Load() }
 
 // Pause stops routing new events to the subscription. Already queued events are
 // still delivered. Events published while paused are not delivered later.
-func (s *Subscription) Pause() { s.paused.Store(true) }
+func (s *Subscription) Pause() {
+	if s.active.Load() {
+		s.bus.setPaused(s.spec.id, true)
+	}
+}
 
 // Resume re-enables routing.
-func (s *Subscription) Resume() { s.paused.Store(false) }
+func (s *Subscription) Resume() {
+	if s.active.Load() {
+		s.bus.setPaused(s.spec.id, false)
+	}
+}
 
 // Unsubscribe removes the subscription from the bus. Already queued events are
 // abandoned (and stay pending for durable subscriptions); an in-flight handler
@@ -143,7 +150,7 @@ func (s *Subscription) Stats() SubscriptionStats {
 		Durable:      s.spec.durable,
 		Group:        s.spec.group,
 		Priority:     s.spec.priority,
-		Paused:       s.paused.Load(),
+		Paused:       s.Paused(),
 		Active:       s.active.Load(),
 		Workers:      len(s.workers),
 		QueueDepth:   s.queueDepth(),
@@ -177,7 +184,7 @@ func (s *Subscription) queueDepth() int {
 	return total
 }
 
-func (s *Subscription) enqueue(ctx context.Context, j *job) error {
+func (s *Subscription) enqueue(ctx context.Context, j job) error {
 	select {
 	case <-s.closingCh:
 		return ErrSubscriptionClosed
@@ -197,7 +204,7 @@ func (s *Subscription) enqueue(ctx context.Context, j *job) error {
 		return ErrSubscriptionClosed
 	}
 
-	first, spread := s.targetWorkers(j.event)
+	first, spread := s.targetWorkers(j.delivery.Event)
 	switch s.spec.backpressure {
 	case BackpressureDrop:
 		if s.trySend(first, spread, j) {
@@ -225,7 +232,7 @@ func (s *Subscription) enqueue(ctx context.Context, j *job) error {
 			return ErrSubscriptionClosed
 		case <-s.closingCh:
 			return ErrSubscriptionClosed
-		case <-s.bus.stopCh:
+		case <-s.bus.lifecycle.done():
 			return ErrBusClosed
 		}
 	}
@@ -244,7 +251,7 @@ func (s *Subscription) targetWorkers(event Event) (first int, spread bool) {
 	return int((s.next.Add(1) - 1) % uint64(len(s.workers))), true
 }
 
-func (s *Subscription) trySend(first int, spread bool, j *job) bool {
+func (s *Subscription) trySend(first int, spread bool, j job) bool {
 	if !spread {
 		select {
 		case s.workers[first].ch <- j:
@@ -279,7 +286,7 @@ func hashKey(key string) uint32 {
 
 func (w *worker) run() {
 	s := w.sub
-	defer s.bus.workers.Done()
+	defer s.bus.lifecycle.workerDone()
 	for {
 		select {
 		case j := <-w.ch:
@@ -287,7 +294,7 @@ func (w *worker) run() {
 		case <-s.stopCh:
 			s.abandonQueued(w)
 			return
-		case <-s.bus.workerStop:
+		case <-s.bus.lifecycle.workerStop:
 			// Graceful bus shutdown: drain everything that was already queued.
 			for {
 				select {
@@ -318,14 +325,14 @@ func (s *Subscription) abandonQueued(w *worker) {
 // process is the only worker entry point: compute an immutable outcome, then
 // let the bus edge commit it. The recover is a last-resort guard so a bug in
 // the delivery loop cannot leave the in-flight counter stuck.
-func (s *Subscription) process(j *job) {
+func (s *Subscription) process(j job) {
 	outcome := func() (out deliveryOutcome) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				panicErr := &PanicError{Value: recovered, Stack: debug.Stack()}
 				out = deliveryOutcome{status: statusAbandoned, err: panicErr, lastFailure: panicErr}
 				s.bus.log.Error("delivery loop panicked",
-					"subscription", s.spec.name, "event_id", j.event.ID, "panic", recovered)
+					"subscription", s.spec.name, "event_id", j.delivery.Event.ID, "panic", recovered)
 			}
 		}()
 		return s.deliver(j)
@@ -335,11 +342,11 @@ func (s *Subscription) process(j *job) {
 
 // deliver runs the retry loop and returns a value describing the final state.
 // It does not mutate bus state; the side effects happen in Bus.complete.
-func (s *Subscription) deliver(j *job) deliveryOutcome {
-	if s.bus.runCtx.Err() != nil {
+func (s *Subscription) deliver(j job) deliveryOutcome {
+	if s.bus.lifecycle.runCtx.Err() != nil {
 		return abandonedOutcome(0, 0, ErrBusClosed, nil)
 	}
-	if s.dedupe != nil && s.dedupe.Contains(j.event.ID) {
+	if s.dedupe != nil && s.dedupe.Contains(j.delivery.Event.ID) {
 		return deliveryOutcome{status: statusSkipped}
 	}
 
@@ -348,7 +355,7 @@ func (s *Subscription) deliver(j *job) deliveryOutcome {
 	var lastFailure error
 	for {
 		attempt++
-		if err := s.bus.runCtx.Err(); err != nil {
+		if err := s.bus.lifecycle.runCtx.Err(); err != nil {
 			return abandonedOutcome(attempt-1, failures, ErrBusClosed, lastFailure)
 		}
 		select {
@@ -357,11 +364,11 @@ func (s *Subscription) deliver(j *job) deliveryOutcome {
 		default:
 		}
 
-		event := j.event.WithAttempt(attempt)
-		err := s.invoke(event)
+		delivery := j.delivery.WithAttempt(attempt)
+		err := s.invoke(delivery)
 		if err == nil {
 			if s.dedupe != nil {
-				s.dedupe.Add(event.ID)
+				s.dedupe.Add(delivery.ID)
 			}
 			return deliveryOutcome{
 				status:      statusDelivered,
@@ -376,7 +383,7 @@ func (s *Subscription) deliver(j *job) deliveryOutcome {
 
 		// A forced shutdown or unsubscribe is not a handler failure; leave the
 		// durable entry pending so it can be recovered.
-		if s.bus.runCtx.Err() != nil {
+		if s.bus.lifecycle.runCtx.Err() != nil {
 			return abandonedOutcome(attempt, failures, ErrBusClosed, lastFailure)
 		}
 		select {
@@ -396,21 +403,26 @@ func (s *Subscription) deliver(j *job) deliveryOutcome {
 			}
 		}
 
-		timer := time.NewTimer(decision.Delay)
+		// The retry is a value in the scheduler, not a sleep hidden in this
+		// goroutine. Ordered subscriptions still await its due time so that a
+		// keyed partition preserves order; the wait is observable and injectable.
+		scheduled := Scheduled{
+			Delivery: delivery,
+			DueAt:    s.bus.clock.Now().Add(decision.Delay),
+		}
+		ready := s.bus.scheduler.Schedule(scheduled)
 		select {
-		case <-timer.C:
-		case <-s.bus.runCtx.Done():
-			timer.Stop()
+		case <-ready:
+		case <-s.bus.lifecycle.runCtx.Done():
 			return abandonedOutcome(attempt, failures, ErrBusClosed, lastFailure)
 		case <-s.stopCh:
-			timer.Stop()
 			return abandonedOutcome(attempt, failures, ErrSubscriptionClosed, lastFailure)
 		}
 	}
 }
 
-func (s *Subscription) invoke(event Event) (err error) {
-	ctx := s.bus.runCtx
+func (s *Subscription) invoke(delivery Delivery) (err error) {
+	ctx := s.bus.lifecycle.runCtx
 	if s.spec.handlerTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, s.spec.handlerTimeout)
@@ -421,5 +433,5 @@ func (s *Subscription) invoke(event Event) (err error) {
 			err = &PanicError{Value: recovered, Stack: debug.Stack()}
 		}
 	}()
-	return s.chain(ctx, event)
+	return s.chain(ctx, delivery)
 }

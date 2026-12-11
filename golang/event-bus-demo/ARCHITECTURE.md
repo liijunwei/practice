@@ -1,137 +1,130 @@
-# 架构：不可变数据 + 纯函数核心 + 边沿状态
+# 架构：不可变值 + 纯函数核心 + 边沿状态
 
-这份文档解释重构后的组织方式。目标有三个：
+这份文档解释第 N 次重构后的组织方式。目标：
 
-1. **更容易理解**：数据是什么、谁改状态、一次投递在哪里结束，都能一眼找到。
-2. **更容易维护**：决策逻辑是纯函数，可以不起 goroutine、不碰文件直接测试。
-3. **push state to edges**：可变状态、I/O、时钟、随机数、goroutine 全部收缩到边沿；核心只做值变换。
+1. **事件是事实，投递是关系。** `Event` 不可变；`Attempt` 属于 `Delivery`。
+2. **时间、路由、结算都是值。** retry 是 `Scheduled`，路由是 `routerState/routePlan`，结算是 `settlement`。
+3. **状态与副作用只在边沿。** goroutine、channel、文件、时钟、随机数、计数器、waiter 都由 edge 服务持有。
+4. **纯逻辑可以不起 runtime 直接测试。**
 
 ---
 
 ## 1. 分层
 
 ```text
-                         ┌─────────────────────────────────────┐
-   Publish(Event)  ────▶ │  edge: normalize (ID / clock)       │
-                         │  pure: registry.matching(topic)     │
-                         │  edge: filter / queue group / order │
-                         │  edge: WAL append (durable targets) │
-                         │  edge: enqueue immutable jobs       │
-                         └──────────────┬──────────────────────┘
-                                        │
-                    ┌───────────────────▼───────────────────┐
-                    │ worker: handler attempt loop          │
-                    │ pure decisions: decideRetry / delay   │
-                    │ value result: deliveryOutcome         │
-                    └───────────────────┬───────────────────┘
-                                        │
-                         ┌──────────────▼──────────────────────┐
-                         │ edge: Bus.complete                  │
-                         │  metrics / WAL ack / DLQ / tracker  │
-                         └─────────────────────────────────────┘
+Publish(Event)
+  │
+  ├─ edge:  normalize ID/timestamp (Clock)
+  ├─ pure:  registry.matching(topic)
+  ├─ edge:  user filters
+  ├─ pure:  buildPlan(matched, paused, allowed, cursors) -> routePlan
+  ├─ edge:  commit routePlan cursors into routerState
+  ├─ edge:  WAL append (durable targets)
+  └─ edge:  enqueue job{Delivery, sub, waiterID}
+
+worker
+  ├─ edge:  handler(attempt) -> Delivery
+  ├─ pure:  decideRetry / delay
+  ├─ edge:  scheduler.Schedule(Scheduled{Delivery, DueAt})
+  └─ value: deliveryOutcome
+        │
+        ▼
+Bus.complete -> settlement (value)
+        │
+        ▼
+Bus.apply (edge)
+  ├─ metrics
+  ├─ WAL ack
+  ├─ deadLetterService
+  ├─ waiterSet
+  └─ InFlight-- (defer, last)
 ```
 
 ### 纯核心（无 I/O、无 goroutine、无全局状态）
 
 | 文件 | 内容 |
 | --- | --- |
-| `event.go` | 不可变 `Event`、`Headers`；`With*` 返回副本；`Decode` |
+| `event.go` | 不可变 `Event`、`Headers`、`Validate`、`Decode`、`DecodeInto` |
+| `delivery.go` | 不可变 `Delivery`（Event + Attempt + Subscription 身份） |
 | `topic.go` | 通配符校验与 `matchTopic` |
-| `retry.go` | `RetryPolicy`、`decideRetry`、`delay`（jitter 作为参数传入） |
-| `registry.go` | 不可变订阅快照：`add` / `remove` / `matching` |
-| `wal.go` 中的编解码 | `encodeWALRecord`、`decodeWAL`、`foldWAL` |
-| `store.go` 中的值操作 | `mergeTargets`、`withoutTarget`、`sortPending` |
-
-纯函数的特点：相同输入必得相同输出，不读时钟、不读随机数、不写文件。`retry.delay` 的随机抖动由调用方以 `jitter` 参数传入；WAL 解码只看 `[]byte`。
+| `retry.go` | `RetryPolicy`、`decideRetry`、`delay`（jitter 参数化） |
+| `registry.go` | 不可变订阅快照：add / remove / matching |
+| `router.go` | `routerState`、`routePlan`、`buildPlan` |
+| `errors.go` | `FailureKind` / `Failure` / `KindOf` |
+| `wal.go` 编解码 | `encodeWALRecord`、`decodeWAL`、`foldWAL` |
+| `store.go` 值操作 | `mergeTargets`、`withoutTarget`、`sortPending`、`sortDeadLetters` |
 
 ### 边沿（状态与副作用）
 
-| 位置 | 状态 | 同步方式 |
+| 组件 | 状态 | 同步方式 |
 | --- | --- | --- |
-| `Bus.registry` | 当前订阅快照 | `atomic.Pointer[registry]`，写时复制 |
-| `Bus.lifecycle` | closed 标志、publish WaitGroup | `sync.RWMutex` 仅保护“开始发布 / 关闭”握手 |
-| `Subscription` | worker、队列、暂停/活跃标志 | channel + `atomic.Bool` |
-| `Subscription.stats` | 每订阅计数 | `atomic` |
-| `Bus.stats` | 总线计数 | `atomic` |
-| `groupCounter` | 队列组轮询位置 | `sync.Mutex` + `atomic` |
-| `deadLetterQueue` | 有界死信环形队列 | `sync.Mutex` |
-| `FileStore` | pending 索引、文件 offset | `sync.Mutex` |
-| `dedupeCache` | TTL 去重集合 | `sync.Mutex` |
-| `runCtx` / `stopCh` / `workerStop` | 生命周期信号 | channel / context |
+| `lifecycle` | closed、publisher/worker WaitGroup、stop 信号 | RWMutex + atomic + channel |
+| `routerState` (Bus.router) | 订阅、pause、group cursors | `atomic.Pointer` + `routerMu` 提交 |
+| `Subscription` | workers、队列、active、stats | channel + atomic |
+| `scheduler` | `Scheduled` 小顶堆、单 timer goroutine | mutex + channel |
+| `Clock` | 时间来源 | 接口注入 |
+| `waiterSet` | 同步发布的 waiter 注册表 | mutex |
+| `deadLetterService` | store-backed DLQ / memory fallback | store mutex / queue mutex |
+| `counters` | 总线/订阅指标 | atomic |
+| `FileStore` | pending/dead 索引、文件 offset | mutex |
 
-**已入队投递的唯一状态提交点是 `Bus.complete`。** worker 只计算 `deliveryOutcome`，不碰计数、WAL、死信或同步等待者；入队失败则由 `recordRejected` 单独结算。
+**已入队投递只有一个提交点：`Bus.complete` 构造 `settlement`，`Bus.apply` 应用它。** worker 不碰 metrics、WAL、DLQ 或 waiter。
 
 ---
 
-## 2. 数据流
+## 2. 关键不变量
 
-### 发布
+1. **Event 是事实。**
+   - 值语义；`With*` 返回副本。
+   - `Headers` 内部切片不导出，`With/Without` 复制，`All` 返回副本。
+   - `Event.Validate` 检查 ID、timestamp、topic；`Publish` 在 normalize 后调用。
+2. **Attempt 属于 Delivery。**
+   - handler 接收 `Delivery`，不是 `Event`。
+   - `delivery.Attempt` 是从 1 开始的投递尝试；业务 handler 不应据此改变业务语义（示例中的 flaky gateway 与 transport 重试解耦）。
+3. **路由是一个值。**
+   - `routerState` 包含 registry、paused、group cursors；订阅/暂停/游标推进都产生新快照。
+   - `buildPlan` 是纯函数；过滤器在锁外求值，状态变化时重算，不记录重复 metrics。
+4. **时间是值。**
+   - retry 变成 `Scheduled{Delivery, DueAt}`，由单 timer goroutine 管理。
+   - `Clock` 可注入；测试可以 `Advance`，不需要真实 sleep。
+   - 严格 per-key 顺序仍要求 worker 等待 retry due；但等待的对象是可观察的 scheduler，而不是 `time.Sleep`。
+5. **结算是值。**
+   - `deliveryOutcome` → `settlement` → `apply`。
+   - `InFlight` 在 apply 的 defer 中最后递减，归零表示所有边沿效果已完成。
+6. **工作日志只有一条。**
+   - 当 Store 实现 `DeadLetterStore` 时，durable pending（`put`/`ack`）与 dead letter（`dead`/`undead`/`purge-dead`）共用同一个 WAL。
+   - 内存 DLQ 仅作为无 Store 或持久化失败时的 fallback。
 
-1. `Publish` 接收 `Event` **值**。调用方之后修改自己的副本不会影响总线。
-2. 补齐空 ID / 零时间戳（边沿时钟）。
-3. `registry.Load()` 取不可变快照；`matching` 是纯匹配。
-4. 边沿策略：过滤 panic 保护、跳过 paused/inactive、队列组轮询、优先级排序。
-5. 若目标含 durable 订阅，先把事件追加到 Store（WAL）。
-6. 对每个目标创建不可变 `job` 并入队；失败走 `recordRejected`。
-7. 同步发布等待 `deliveryTracker`；异步发布到此返回。
+---
 
-### 投递
+## 3. 同步发布
 
-```text
-worker
-  └─ deliver(job) deliveryOutcome
-        ├─ dedupe?                 -> skipped
-        ├─ handler attempt         -> delivered
-        ├─ decideRetry(...)        -> sleep -> attempt + 1
-        ├─ retry exhausted/perm    -> dead-lettered
-        └─ ctx/stop/workerStop     -> abandoned
-  └─ Bus.complete(job, outcome)    <- 唯一状态提交点
+`PublishSync` 不再把 `*deliveryTracker` 塞进 job。job 只携带数值 `waiter`：
+
+```go
+job{delivery: Delivery{...}, sub: sub, waiter: 42}
 ```
 
-`deliver` 的返回值和输入一样是值；它内部虽然会 `sleep`，但不修改任何总线状态。`complete` 负责：
-
-- 成功：`Delivered++`、durable ack、tracker 结果；
-- 去重跳过：`Skipped/Deduped++`、durable ack；
-- 死信：`DeadLettered++`、写入 DLQ、durable ack、tracker 错误；
-- 放弃：`Abandoned++`、**不** ack WAL（供下次 `Recover`）。
-
-`InFlight` 在 `complete` 的 **defer** 中最后递减，因此 `InFlight == 0` 意味着“所有边沿效果都已落盘/入队/记录”，而不是“handler 刚返回”。
+`waiterSet` 是边沿注册表：`add(targets)` 返回 ID，`complete`/`recordRejected` 调 `finish`，`apply` 完成后关闭 waiter。job 是值，worker 不知道调用方的 mutex/channel。
 
 ---
 
-## 3. 关键不变量
+## 4. 为什么更好维护
 
-1. **Event 一旦发布即视为不可变。**
-   - `Event` 按值传递；`With*` 从不修改接收者。
-   - `Headers` 内部切片不导出，`With/Without` 复制，`All` 返回副本。
-   - `Payload` 仍是 `any`，可能指向 map/struct；约定 handler 与发布方不修改它。
-2. **订阅快照不可变。**
-   - 加/删订阅构造新 `registry`，再一次性替换指针。
-   - Publish 读取快照期间不需要锁，也不会看到半更新状态。
-3. **所有投递只结算一次。**
-   - `job.once` + 单一 `complete` 路径，避免重复计数或重复 ack。
-4. **WAL 先写后投。**
-   - durable 目标先 `Append`，再入队；ack 只发生在 delivered / skipped / dead-lettered。
-   - abandoned 不 ack，保证 `Recover` 能重放。
-5. **死信是一个明确的状态。**
-   - 进入 DLQ 即从 WAL 确认；DLQ 本身在内存中（见 README 边界）。
-
----
-
-## 4. 为什么这样更好维护
-
-- **测试纯逻辑不需要运行时**：`decideRetry`、`registry.add/remove`、`decodeWAL/foldWAL`、`Headers.With` 都有直接的表驱动测试。
-- **状态改动只有一个入口**：排查“计数为什么不对”时只需看 `settle.go`，不用在 bus、subscription、job 之间跳转。
-- **加/删订阅不再清 route cache**：旧实现的 `routeEpoch` + `sync.Map` + “epoch 不匹配就重建”被不可变快照替代，逻辑更短，也没有缓存泄漏。
-- **Event 所有权不再靠文档约定**：值语义从类型上消除了“Publish 之后调用方改 header 导致 data race”的问题。
-- **WAL 格式可单独验证**：编解码与文件写入分离，torn-tail / 短写回滚只是边沿策略。
+- 新增 `Delivery` 后，`Event` 可以独立作为事实被存储/比较/传输；attempt、订阅身份不再污染事件。
+- `routerState` 把“哪些订阅存在、哪些暂停、cursor 到哪”合并成一个值；`Pause`/`Unsubscribe` 是状态转换，不是隐藏 flag。
+- `scheduler + Clock` 让 retry 时间可观察、可测试。
+- `settlement + apply` 让“一次投递如何改变系统”只有一条路径。
+- `waiterSet` 让同步发布成为边沿适配器，而不是 job 的字段。
+- `DeadLetterStore` 让“未完成工作”和“死信”共享一条 append-only 日志，durable 与 DLQ 不再各说各话。
+- 纯测试覆盖：topic、retry、plan、router transitions、WAL codec、settlement、waiter。
 
 ---
 
 ## 5. 代价与取舍
 
-- 每次 `Publish` 会拷贝一个 `Event` 值（几百字节以内，`Headers` 的底层切片共享，不是深拷贝）。
-- 订阅变更时复制注册表（O(n)），对“订阅很少、发布很多”的典型场景更划算。
-- `registry.matching` 每次发布线性扫描订阅；去掉了旧 route cache，减少状态与失效逻辑。订阅量特别大时可以再加**不可变**的匹配索引。
-- `Payload` 仍是共享引用，无法用类型系统保证深不可变；durable 模式会 JSON 序列化，天然复制。
-- goroutine 生命周期仍需要遵守文档（handler 尊重 ctx，不要在 handler 内 `Shutdown`）。
+- 每次 publish 拷贝一个 `Event` 值；`Headers` 的底层切片共享（copy-on-write），不是深拷贝。
+- 路由提交需要一个短 `routerMu` critical section；过滤器仍在锁外。相比旧的无锁 route cache，这是用少量串行换单一状态值和可测试性。
+- 严格 per-key 顺序下，retry 会阻塞该分区等待 `Scheduled` due；非阻塞重试需要 per-key gate，属于下一阶段（如果愿意放松顺序）。
+- `Payload` 仍是 `any`：这是应用边界，durable 模式要求 JSON；`Decode`/`DecodeInto` 是显式适配。完全 schema 化需要 typed event families 或 codec 注册表，未在本轮展开。
+- `DeadLetterStore` 是可选能力；自定义 Store 不实现时退回内存 DLQ（容量有界，满了淘汰最旧）。

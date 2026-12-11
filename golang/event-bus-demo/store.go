@@ -24,6 +24,18 @@ type Store interface {
 	Close() error
 }
 
+// DeadLetterStore is an optional Store capability. When the configured store
+// implements it, dead letters live in the same append-only log as durable
+// pending work instead of a separate in-memory queue.
+type DeadLetterStore interface {
+	AppendDeadLetter(letter DeadLetter) error
+	PendingDeadLetters(ctx context.Context) ([]DeadLetter, error)
+	GetDeadLetter(id string) (DeadLetter, bool)
+	RemoveDeadLetter(id string) error
+	PurgeDeadLetters() (int, error)
+	CountDeadLetters() int
+}
+
 // PendingRecord is one unacknowledged event and the durable subscriptions that
 // still need it. It is an immutable value; Targets is copied on the way in and
 // out of stores.
@@ -96,12 +108,16 @@ func sortPending(records []PendingRecord) {
 type MemoryStore struct {
 	mu      sync.Mutex
 	records map[string]PendingRecord
+	dead    map[string]DeadLetter
 	closed  bool
 }
 
 // NewMemoryStore creates an empty in-memory store.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{records: make(map[string]PendingRecord)}
+	return &MemoryStore{
+		records: make(map[string]PendingRecord),
+		dead:    make(map[string]DeadLetter),
+	}
 }
 
 // Append implements Store.
@@ -165,12 +181,89 @@ func (m *MemoryStore) Pending(ctx context.Context) ([]PendingRecord, error) {
 	return records, nil
 }
 
+// AppendDeadLetter implements DeadLetterStore.
+func (m *MemoryStore) AppendDeadLetter(letter DeadLetter) error {
+	if letter.ID == "" {
+		return errors.New("eventbus: dead letter has no ID")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrStoreClosed
+	}
+	m.dead[letter.ID] = letter
+	return nil
+}
+
+// PendingDeadLetters implements DeadLetterStore.
+func (m *MemoryStore) PendingDeadLetters(ctx context.Context) ([]DeadLetter, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	letters := make([]DeadLetter, 0, len(m.dead))
+	for _, letter := range m.dead {
+		letters = append(letters, letter)
+	}
+	sortDeadLetters(letters)
+	return letters, nil
+}
+
+// GetDeadLetter implements DeadLetterStore.
+func (m *MemoryStore) GetDeadLetter(id string) (DeadLetter, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	letter, ok := m.dead[id]
+	return letter, ok
+}
+
+// RemoveDeadLetter implements DeadLetterStore.
+func (m *MemoryStore) RemoveDeadLetter(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrStoreClosed
+	}
+	delete(m.dead, id)
+	return nil
+}
+
+// PurgeDeadLetters implements DeadLetterStore.
+func (m *MemoryStore) PurgeDeadLetters() (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0, ErrStoreClosed
+	}
+	count := len(m.dead)
+	m.dead = make(map[string]DeadLetter)
+	return count, nil
+}
+
+// CountDeadLetters implements DeadLetterStore.
+func (m *MemoryStore) CountDeadLetters() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.dead)
+}
+
 // Close implements Store.
 func (m *MemoryStore) Close() error {
 	m.mu.Lock()
 	m.closed = true
 	m.mu.Unlock()
 	return nil
+}
+
+func sortDeadLetters(letters []DeadLetter) {
+	sort.SliceStable(letters, func(i, j int) bool {
+		left, right := letters[i].Time, letters[j].Time
+		if left.Equal(right) {
+			return letters[i].ID < letters[j].ID
+		}
+		return left.Before(right)
+	})
 }
 
 // Len returns the number of pending events.

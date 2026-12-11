@@ -24,19 +24,59 @@ var (
 	ErrStoreClosed = errors.New("eventbus: store is closed")
 )
 
-// permanentError marks a handler error as not retryable.
-type permanentError struct{ err error }
+// FailureKind is the retry disposition of a handler error. It is data, not a
+// control-flow wrapper: policies can inspect the kind without knowing how the
+// error was produced.
+type FailureKind uint8
 
-func (e *permanentError) Error() string { return e.err.Error() }
-func (e *permanentError) Unwrap() error { return e.err }
+const (
+	// FailureRetryable is the default: retry according to the policy.
+	FailureRetryable FailureKind = iota
+	// FailurePermanent must not be retried.
+	FailurePermanent
+	// FailurePoison is a programming bug (panics) and must not be retried.
+	FailurePoison
+)
 
-// Permanent wraps err so that the bus dead-letters it immediately instead of
-// retrying. It is safe to call with nil, which returns nil.
+func (k FailureKind) String() string {
+	switch k {
+	case FailurePermanent:
+		return "permanent"
+	case FailurePoison:
+		return "poison"
+	default:
+		return "retryable"
+	}
+}
+
+// Failure wraps an error with its retry disposition.
+type Failure struct {
+	Kind FailureKind
+	Err  error
+}
+
+func (f *Failure) Error() string {
+	if f == nil || f.Err == nil {
+		return "eventbus: failure"
+	}
+	return f.Err.Error()
+}
+
+func (f *Failure) Unwrap() error {
+	if f == nil {
+		return nil
+	}
+	return f.Err
+}
+
+// Permanent wraps err with FailurePermanent so the bus dead-letters it
+// immediately instead of retrying. It is safe to call with nil, which returns
+// nil.
 func Permanent(err error) error {
 	if err == nil {
 		return nil
 	}
-	return &permanentError{err: err}
+	return &Failure{Kind: FailurePermanent, Err: err}
 }
 
 // Permanentf is Permanent(fmt.Errorf(format, args...)).
@@ -44,18 +84,26 @@ func Permanentf(format string, args ...any) error {
 	return Permanent(fmt.Errorf(format, args...))
 }
 
-// IsPermanent reports whether err is marked permanent, either explicitly with
-// Permanent or because the handler panicked.
-func IsPermanent(err error) bool {
+// KindOf returns the failure disposition carried by err. Errors without an
+// explicit kind are retryable; PanicError is poison.
+func KindOf(err error) FailureKind {
 	if err == nil {
-		return false
+		return FailureRetryable
 	}
-	var pe *permanentError
-	if errors.As(err, &pe) {
-		return true
+	var failure *Failure
+	if errors.As(err, &failure) {
+		return failure.Kind
 	}
 	var panicErr *PanicError
-	return errors.As(err, &panicErr)
+	if errors.As(err, &panicErr) {
+		return FailurePoison
+	}
+	return FailureRetryable
+}
+
+// IsPermanent reports whether err must not be retried.
+func IsPermanent(err error) bool {
+	return KindOf(err) != FailureRetryable
 }
 
 // PanicError is produced when a handler panics. The panic is contained by the

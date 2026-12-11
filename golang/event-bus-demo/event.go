@@ -158,8 +158,6 @@ type Event struct {
 	Payload   any       `json:"payload,omitempty"`
 	Headers   Headers   `json:"headers,omitzero"`
 	Timestamp time.Time `json:"timestamp"`
-	// Attempt is set by the bus on the copy passed to each delivery attempt.
-	Attempt int `json:"attempt,omitempty"`
 }
 
 // NewEvent creates an event with a generated ID, the current timestamp and no
@@ -171,6 +169,21 @@ func NewEvent(topic string, payload any) Event {
 		Payload:   payload,
 		Timestamp: time.Now(),
 	}
+}
+
+// NewJSONEvent creates an event whose payload is already JSON bytes, so it is
+// guaranteed to be serializable for durable storage and WAL recovery. It is the
+// preferred constructor for event-sourced/durable facts; handlers use Decode or
+// DecodeInto.
+func NewJSONEvent(topic string, payload any) (Event, error) {
+	if err := validateTopic(topic); err != nil {
+		return Event{}, err
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return Event{}, fmt.Errorf("eventbus: encode payload: %w", err)
+	}
+	return NewEvent(topic, json.RawMessage(raw)), nil
 }
 
 var fallbackID atomic.Uint64
@@ -223,15 +236,37 @@ func (e Event) WithTimestamp(timestamp time.Time) Event {
 	return e
 }
 
-// WithAttempt returns a copy with the delivery attempt set. The bus uses this
-// on the copy handed to each handler attempt.
-func (e Event) WithAttempt(attempt int) Event {
-	e.Attempt = attempt
-	return e
-}
-
 // GetHeader returns the named header or the empty string.
 func (e Event) GetHeader(name string) string { return e.Headers.Value(name) }
+
+// Validate checks the invariants required at the publish boundary. Publish
+// normalizes ID and Timestamp first, then enforces them here. Store callers that
+// bypass Publish should validate explicitly.
+func (e Event) Validate() error {
+	if e.ID == "" {
+		return errors.New("eventbus: event has no ID")
+	}
+	if e.Timestamp.IsZero() {
+		return errors.New("eventbus: event has no timestamp")
+	}
+	return validateTopic(e.Topic)
+}
+
+// DecodeInto unmarshals the payload into target. It is the non-generic
+// counterpart of Decode for schema-driven handlers.
+func (e Event) DecodeInto(target any) error {
+	raw, err := e.PayloadBytes()
+	if err != nil {
+		return err
+	}
+	if len(raw) == 0 {
+		return errors.New("eventbus: event has no payload")
+	}
+	if err := json.Unmarshal(raw, target); err != nil {
+		return fmt.Errorf("eventbus: decode payload: %w", err)
+	}
+	return nil
+}
 
 // PayloadBytes returns the JSON representation of the payload. A nil payload
 // returns nil bytes. json.RawMessage and []byte are treated as pre-encoded

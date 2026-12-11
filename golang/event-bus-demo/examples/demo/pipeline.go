@@ -41,6 +41,27 @@ type SeqEvent struct {
 	Index int    `json:"index"`
 }
 
+// paymentGateway is a tiny domain-level fake: it fails the first two charges
+// for each order. It deliberately does not look at delivery attempts.
+type paymentGateway struct {
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+func newPaymentGateway() *paymentGateway {
+	return &paymentGateway{calls: make(map[string]int)}
+}
+
+func (g *paymentGateway) charge(order Order) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.calls[order.ID]++
+	if g.calls[order.ID] < 3 {
+		return fmt.Errorf("支付网关超时（第 %d 次调用，订单 %s）", g.calls[order.ID], order.ID)
+	}
+	return nil
+}
+
 func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	section("阶段 1 · 发布订阅 / 通配符 / 队列组 / 过滤 / 重试")
 	store := eventbus.NewMemoryStore()
@@ -73,9 +94,9 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	var shippingUp atomic.Bool
 
 	// 通配符订阅：能看到所有订单事件。
-	mustSubscribe(bus, "orders.#", func(_ context.Context, event eventbus.Event) error {
+	mustSubscribe(bus, "orders.#", func(_ context.Context, delivery eventbus.Delivery) error {
 		mu.Lock()
-		audit = append(audit, event.ID)
+		audit = append(audit, delivery.Event.ID)
 		mu.Unlock()
 		return nil
 	}, eventbus.WithName("audit"), eventbus.WithPriority(100))
@@ -83,8 +104,8 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	// 队列组：3 个成员竞争同一批订单校验任务。
 	for i := 1; i <= 3; i++ {
 		name := fmt.Sprintf("validator-%d", i)
-		mustSubscribe(bus, "orders.created", func(_ context.Context, event eventbus.Event) error {
-			order, err := eventbus.Decode[Order](event)
+		mustSubscribe(bus, "orders.created", func(_ context.Context, delivery eventbus.Delivery) error {
+			order, err := eventbus.Decode[Order](delivery.Event)
 			if err != nil {
 				return eventbus.Permanent(err)
 			}
@@ -102,17 +123,19 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 		}, eventbus.WithQueueGroup("validators"), eventbus.WithName(name))
 	}
 
-	// Durable 订阅 + 重试：前两次模拟支付网关超时，第 3 次成功。
-	mustSubscribe(bus, "orders.created", func(_ context.Context, event eventbus.Event) error {
-		order, err := eventbus.Decode[Order](event)
+	// Durable 订阅 + 重试：外部支付网关前两次超时，第 3 次成功。
+	// 注意：重试次数属于投递历史，不应进入业务 Event；这里让网关自己模拟不稳定。
+	gateway := newPaymentGateway()
+	mustSubscribe(bus, "orders.created", func(_ context.Context, delivery eventbus.Delivery) error {
+		order, err := eventbus.Decode[Order](delivery.Event)
 		if err != nil {
 			return eventbus.Permanent(err)
 		}
 		if order.Amount <= 0 {
 			return eventbus.Permanentf("拒绝扣款: 金额 %d", order.Amount)
 		}
-		if event.Attempt < 3 {
-			return fmt.Errorf("支付网关超时（第 %d 次尝试）", event.Attempt)
+		if err := gateway.charge(order); err != nil {
+			return err
 		}
 		mu.Lock()
 		paid[order.ID]++
@@ -132,8 +155,8 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	)
 
 	// 过滤订阅：只有高额订单才通知。
-	mustSubscribe(bus, "orders.created", func(_ context.Context, event eventbus.Event) error {
-		order, err := eventbus.Decode[Order](event)
+	mustSubscribe(bus, "orders.created", func(_ context.Context, delivery eventbus.Delivery) error {
+		order, err := eventbus.Decode[Order](delivery.Event)
 		if err != nil {
 			return eventbus.Permanent(err)
 		}
@@ -152,8 +175,8 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	)
 
 	// panic 隔离：风控遇到 mallory 直接 panic，不能影响其它订阅者。
-	mustSubscribe(bus, "orders.created", func(_ context.Context, event eventbus.Event) error {
-		order, err := eventbus.Decode[Order](event)
+	mustSubscribe(bus, "orders.created", func(_ context.Context, delivery eventbus.Delivery) error {
+		order, err := eventbus.Decode[Order](delivery.Event)
 		if err != nil {
 			return eventbus.Permanent(err)
 		}
@@ -164,11 +187,11 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	}, eventbus.WithName("fraud"), eventbus.WithRetry(eventbus.NoRetry()))
 
 	// 用于演示死信重放：仓储离线时发货失败。
-	mustSubscribe(bus, "shipments.requested", func(_ context.Context, event eventbus.Event) error {
+	mustSubscribe(bus, "shipments.requested", func(_ context.Context, delivery eventbus.Delivery) error {
 		if !shippingUp.Load() {
 			return errors.New("仓储系统离线")
 		}
-		shipment, err := eventbus.Decode[Shipment](event)
+		shipment, err := eventbus.Decode[Shipment](delivery.Event)
 		if err != nil {
 			return eventbus.Permanent(err)
 		}
@@ -182,8 +205,8 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	}, eventbus.WithName("shipping"), eventbus.WithRetry(eventbus.NoRetry()))
 
 	// 按 key 有序、并发消费的序号订阅。
-	mustSubscribe(bus, "seq.demo", func(_ context.Context, event eventbus.Event) error {
-		seq, err := eventbus.Decode[SeqEvent](event)
+	mustSubscribe(bus, "seq.demo", func(_ context.Context, delivery eventbus.Delivery) error {
+		seq, err := eventbus.Decode[SeqEvent](delivery.Event)
 		if err != nil {
 			return eventbus.Permanent(err)
 		}
@@ -195,21 +218,21 @@ func runPipeline(ctx context.Context, logger *slog.Logger) error {
 	}, eventbus.WithName("order-seq"), eventbus.WithConcurrency(4), eventbus.WithOrdered(true))
 
 	// 幂等订阅：同一个 event ID 在窗口内只处理一次。
-	mustSubscribe(bus, "dedupe.demo", func(_ context.Context, _ eventbus.Event) error {
+	mustSubscribe(bus, "dedupe.demo", func(_ context.Context, _ eventbus.Delivery) error {
 		dedupeHandled.Add(1)
 		return nil
 	}, eventbus.WithName("idempotent"), eventbus.WithDedupe(time.Minute, 128))
 
 	// 请求/响应：inventory.check 的响应方。
-	mustSubscribe(bus, "inventory.check", func(handlerCtx context.Context, event eventbus.Event) error {
-		query, err := eventbus.Decode[InventoryQuery](event)
+	mustSubscribe(bus, "inventory.check", func(handlerCtx context.Context, delivery eventbus.Delivery) error {
+		query, err := eventbus.Decode[InventoryQuery](delivery.Event)
 		if err != nil {
 			return eventbus.Permanent(err)
 		}
 		if query.SKU == "unknown" {
 			return eventbus.Permanent(errors.New("未知 SKU"))
 		}
-		return bus.Respond(handlerCtx, event, InventoryReply{
+		return bus.Respond(handlerCtx, delivery.Event, InventoryReply{
 			SKU:       query.SKU,
 			Available: 42 - query.Qty,
 		})

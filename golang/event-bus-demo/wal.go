@@ -58,14 +58,60 @@ func (stored *storedEvent) toEvent() Event {
 	return event
 }
 
-// walRecord is one line in the append-only log: either a put or an ack.
+// storedDeadLetter is the on-disk shape of a dead-letter fact.
+type storedDeadLetter struct {
+	ID               string       `json:"id"`
+	Event            *storedEvent `json:"event"`
+	SubscriptionID   string       `json:"subscription_id"`
+	SubscriptionName string       `json:"subscription_name"`
+	Topic            string       `json:"topic"`
+	Attempts         int          `json:"attempts"`
+	Error            string       `json:"error"`
+	Time             time.Time    `json:"time"`
+}
+
+func newStoredDeadLetter(letter DeadLetter) (*storedDeadLetter, error) {
+	event, err := newStoredEvent(letter.Event)
+	if err != nil {
+		return nil, err
+	}
+	return &storedDeadLetter{
+		ID:               letter.ID,
+		Event:            event,
+		SubscriptionID:   letter.SubscriptionID,
+		SubscriptionName: letter.SubscriptionName,
+		Topic:            letter.Topic,
+		Attempts:         letter.Attempts,
+		Error:            letter.Error,
+		Time:             letter.Time,
+	}, nil
+}
+
+func (stored *storedDeadLetter) toDeadLetter() DeadLetter {
+	letter := DeadLetter{
+		ID:               stored.ID,
+		SubscriptionID:   stored.SubscriptionID,
+		SubscriptionName: stored.SubscriptionName,
+		Topic:            stored.Topic,
+		Attempts:         stored.Attempts,
+		Error:            stored.Error,
+		Time:             stored.Time,
+	}
+	if stored.Event != nil {
+		letter.Event = stored.Event.toEvent()
+	}
+	return letter
+}
+
+// walRecord is one line in the append-only log.
 type walRecord struct {
-	Op      string       `json:"op"`
-	Event   *storedEvent `json:"event,omitempty"`
-	Targets []string     `json:"targets,omitempty"`
-	ID      string       `json:"id,omitempty"`
-	Target  string       `json:"target,omitempty"`
-	Time    time.Time    `json:"time,omitempty"`
+	Op      string            `json:"op"`
+	Event   *storedEvent      `json:"event,omitempty"`
+	Dead    *storedDeadLetter `json:"dead,omitempty"`
+	Targets []string          `json:"targets,omitempty"`
+	ID      string            `json:"id,omitempty"`
+	Target  string            `json:"target,omitempty"`
+	Time    time.Time         `json:"time,omitempty"`
 }
 
 // walState is the pure result of decoding a WAL byte slice.
@@ -118,45 +164,71 @@ func decodeWAL(data []byte) (walState, error) {
 	return state, nil
 }
 
-// foldWAL replays records into the pending index. It is a pure function: the
-// input records are never modified and the returned map is fresh.
-func foldWAL(records []walRecord) map[string]PendingRecord {
-	index := make(map[string]PendingRecord)
+// walIndex is the pure fold of the log: unfinished durable work and dead
+// letters, both keyed by ID. It is one value; the log is one append-only truth.
+type walIndex struct {
+	pending map[string]PendingRecord
+	dead    map[string]DeadLetter
+}
+
+func newWALIndex() walIndex {
+	return walIndex{
+		pending: make(map[string]PendingRecord),
+		dead:    make(map[string]DeadLetter),
+	}
+}
+
+// foldWAL replays records into an index. It is a pure function: the input
+// records are never modified and the returned maps are fresh.
+func foldWAL(records []walRecord) walIndex {
+	index := newWALIndex()
 	for _, record := range records {
-		applyWALRecord(index, record)
+		applyWALRecord(&index, record)
 	}
 	return index
 }
 
-func applyWALRecord(index map[string]PendingRecord, record walRecord) {
+func applyWALRecord(index *walIndex, record walRecord) {
 	switch record.Op {
 	case "put":
 		if record.Event == nil || record.Event.ID == "" {
 			return
 		}
 		event := record.Event.toEvent()
-		current, ok := index[event.ID]
+		current, ok := index.pending[event.ID]
 		if !ok {
 			current = PendingRecord{Event: event}
 		}
 		current.Targets = mergeTargets(current.Targets, record.Targets)
 		if len(current.Targets) == 0 {
-			delete(index, event.ID)
+			delete(index.pending, event.ID)
 			return
 		}
-		index[event.ID] = current
+		index.pending[event.ID] = current
 
 	case "ack":
-		current, ok := index[record.ID]
+		current, ok := index.pending[record.ID]
 		if !ok {
 			return
 		}
 		current.Targets = withoutTarget(current.Targets, record.Target)
 		if len(current.Targets) == 0 {
-			delete(index, record.ID)
+			delete(index.pending, record.ID)
 			return
 		}
-		index[record.ID] = current
+		index.pending[record.ID] = current
+
+	case "dead":
+		if record.Dead == nil || record.Dead.ID == "" {
+			return
+		}
+		index.dead[record.Dead.ID] = record.Dead.toDeadLetter()
+
+	case "undead":
+		delete(index.dead, record.ID)
+
+	case "purge-dead":
+		index.dead = make(map[string]DeadLetter)
 	}
 }
 
@@ -187,6 +259,7 @@ type FileStore struct {
 	path       string
 	file       *os.File
 	pending    map[string]PendingRecord
+	dead       map[string]DeadLetter
 	syncWrites bool
 	closed     bool
 	offset     int64
@@ -242,10 +315,12 @@ func OpenFileStore(path string, opts ...StoreOption) (*FileStore, error) {
 		file.Close()
 		return nil, fmt.Errorf("eventbus: stat store %q: %w", path, err)
 	}
+	index := foldWAL(state.records)
 	return &FileStore{
 		path:       path,
 		file:       file,
-		pending:    foldWAL(state.records),
+		pending:    index.pending,
+		dead:       index.dead,
 		syncWrites: cfg.syncWrites,
 		offset:     info.Size(),
 	}, nil
@@ -316,6 +391,92 @@ func encodeWALRecord(record walRecord) ([]byte, error) {
 		return nil, fmt.Errorf("eventbus: encode store record: %w", err)
 	}
 	return append(raw, '\n'), nil
+}
+
+// AppendDeadLetter implements DeadLetterStore.
+func (f *FileStore) AppendDeadLetter(letter DeadLetter) error {
+	if letter.ID == "" {
+		return errors.New("eventbus: dead letter has no ID")
+	}
+	stored, err := newStoredDeadLetter(letter)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed || f.file == nil {
+		return ErrStoreClosed
+	}
+	if err := f.writeLocked(walRecord{Op: "dead", Dead: stored}); err != nil {
+		return err
+	}
+	f.dead[letter.ID] = letter
+	return nil
+}
+
+// PendingDeadLetters implements DeadLetterStore.
+func (f *FileStore) PendingDeadLetters(ctx context.Context) ([]DeadLetter, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	letters := make([]DeadLetter, 0, len(f.dead))
+	for _, letter := range f.dead {
+		letters = append(letters, letter)
+	}
+	sortDeadLetters(letters)
+	return letters, nil
+}
+
+// GetDeadLetter implements DeadLetterStore.
+func (f *FileStore) GetDeadLetter(id string) (DeadLetter, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	letter, ok := f.dead[id]
+	return letter, ok
+}
+
+// RemoveDeadLetter implements DeadLetterStore.
+func (f *FileStore) RemoveDeadLetter(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed || f.file == nil {
+		return ErrStoreClosed
+	}
+	if _, ok := f.dead[id]; !ok {
+		return nil
+	}
+	if err := f.writeLocked(walRecord{Op: "undead", ID: id}); err != nil {
+		return err
+	}
+	delete(f.dead, id)
+	return nil
+}
+
+// PurgeDeadLetters implements DeadLetterStore.
+func (f *FileStore) PurgeDeadLetters() (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed || f.file == nil {
+		return 0, ErrStoreClosed
+	}
+	count := len(f.dead)
+	if count == 0 {
+		return 0, nil
+	}
+	if err := f.writeLocked(walRecord{Op: "purge-dead"}); err != nil {
+		return 0, err
+	}
+	f.dead = make(map[string]DeadLetter)
+	return count, nil
+}
+
+// CountDeadLetters implements DeadLetterStore.
+func (f *FileStore) CountDeadLetters() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.dead)
 }
 
 func (f *FileStore) writeLocked(record walRecord) error {
@@ -416,6 +577,28 @@ func (f *FileStore) Compact() error {
 			return fmt.Errorf("eventbus: write compact file: %w", err)
 		}
 	}
+	deadLetters := make([]DeadLetter, 0, len(f.dead))
+	for _, letter := range f.dead {
+		deadLetters = append(deadLetters, letter)
+	}
+	sortDeadLetters(deadLetters)
+	for _, letter := range deadLetters {
+		stored, err := newStoredDeadLetter(letter)
+		if err != nil {
+			cleanup()
+			return err
+		}
+		raw, err := encodeWALRecord(walRecord{Op: "dead", Dead: stored})
+		if err != nil {
+			cleanup()
+			return err
+		}
+		if _, err := writer.Write(raw); err != nil {
+			cleanup()
+			return fmt.Errorf("eventbus: write compact file: %w", err)
+		}
+	}
+
 	if err := writer.Flush(); err != nil {
 		cleanup()
 		return fmt.Errorf("eventbus: flush compact file: %w", err)

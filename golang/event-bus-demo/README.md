@@ -20,21 +20,21 @@ make bench        # 基准测试
 | 机制 | 行为 |
 | --- | --- |
 | 至少一次投递 | 事件成功进入订阅队列后，handler 返回 `nil` 才算确认；失败会按策略重试 |
-| 重试退避 | 指数退避 + 抖动 + 最大间隔；可配置哪些错误值得重试 |
-| 永久错误 | `eventbus.Permanent(err)` 立即进入死信，不再重试 |
+| 重试退避 | 指数退避 + 抖动 + 最大间隔；`Scheduled` 值 + 可注入 `Clock`；可配置哪些错误值得重试 |
+| 永久错误 | `Failure{Kind: FailurePermanent}`（`eventbus.Permanent`）立即进入死信，不再重试 |
 | panic 隔离 | handler panic 被 recover 成 `PanicError`，转死信，不影响其它订阅者与总线 |
-| 死信队列 | 重试耗尽的事件进入 DLQ，可查看、重放、清空；默认有界（超出淘汰最旧） |
+| 死信队列 | 重试耗尽的事件进入 DLQ，可查看、重放、清空；Store 支持时与 WAL 共用日志，否则退回有界内存队列 |
 | Durable 订阅 | 发布时先写 WAL 再投递；每个 durable 目标单独 ack；进程崩溃后 `Recover` 重放 |
 | 优雅关闭 | 停止接收新事件，排空已入队事件；超时后取消 handler 的 context |
 | 背压显式化 | 队列满时可选择阻塞（默认）、丢弃（`ErrDropped`）或报错（`ErrBackpressure`） |
 | 幂等消费 | `WithDedupe` 在时间窗口内按 event ID 去重，缓解至少一次投递的重复 |
-| 可观测 | 总线/订阅级原子计数：发布、成功、失败、重试、死信、丢弃、过滤、积压 |
+| 可观测 | 总线/订阅级原子计数：发布、成功、失败、重试、死信、丢弃、过滤、积压、待调度重试 |
 
 **边界（重要）**：
 
 - 这是**进程内**总线，不是跨进程消息队列；跨进程请使用 NATS JetStream / Kafka / Redis Streams 等。
 - 语义是 **at-least-once**，不是 exactly-once；handler 需要幂等。
-- 死信队列在内存中。事件进入 DLQ 后 durable store 即视为已确认；若需跨重启保留毒消息，请在 `WithDeadLetterHandler` 中自行持久化。
+- 当配置的 Store 实现 `DeadLetterStore` 时，死信与 durable pending 共用同一条 WAL，可跨重启保留；否则退回内存 DLQ（有界）。事件进入 DLQ 后 durable store 即视为已确认。
 - 使用 durable 订阅时 payload 必须可 JSON 序列化；从 `FileStore` 恢复后 payload 是 `json.RawMessage`（`MemoryStore` 保留原值），请统一用 `eventbus.Decode[T]` 解码。
 - `Pause` 期间发布的事件不会补投；`Unsubscribe` 会放弃尚未投递的队列（durable 事件仍留在 WAL，可恢复）。
 - handler 必须尊重 `ctx` 取消，否则强制关闭可能一直等待；不要在 handler 内调用 `Shutdown` / `Unsubscribe`。
@@ -46,6 +46,11 @@ make bench        # 基准测试
 | 能力 | API |
 | --- | --- |
 | 不可变事件 | `Event` / `Headers` 值语义，`With*` 返回副本 |
+| 显式 payload 契约 | `NewJSONEvent` 在构造时验证 JSON；`Decode` / `DecodeInto` 解码 |
+| 投递关系值 | `Delivery{Event, Attempt, SubscriptionID, SubscriptionName}` |
+| 路由快照 | `routerState`（registry + paused + cursors）+ 纯 `buildPlan` |
+| 时间调度 | `Scheduled` 值 + 可注入 `Clock` + 单 timer scheduler |
+| 死信持久化 | `DeadLetterStore`（FileStore 与 durable pending 共用 WAL） |
 | 主题通配符 | `orders.*`（一段）、`orders.#`（任意后缀） |
 | 队列组（竞争消费） | `WithQueueGroup("validators")` |
 | 按 Key 有序 + 并发 | `WithConcurrency(4)` + `WithOrdered(true)`（默认）+ `Event.WithKey` |
@@ -102,8 +107,8 @@ func main() {
 	for i := 1; i <= 3; i++ {
 		name := fmt.Sprintf("validator-%d", i)
 		_, err := bus.Subscribe("orders.created",
-			func(_ context.Context, event eventbus.Event) error {
-				order, err := eventbus.Decode[Order](event)
+			func(_ context.Context, delivery eventbus.Delivery) error {
+				order, err := eventbus.Decode[Order](delivery.Event)
 				if err != nil {
 					return eventbus.Permanent(err) // 数据坏了，不重试
 				}
@@ -129,8 +134,8 @@ func main() {
 	}
 
 	// 2) 需要崩溃恢复的订阅
-	sub, err := bus.Subscribe("orders.created", func(_ context.Context, event eventbus.Event) error {
-		order, _ := eventbus.Decode[Order](event)
+	sub, err := bus.Subscribe("orders.created", func(_ context.Context, delivery eventbus.Delivery) error {
+		order, _ := eventbus.Decode[Order](delivery.Event)
 		fmt.Println("charged", order.ID)
 		return nil
 	}, eventbus.WithDurable("payment"), eventbus.WithName("payment"))
@@ -187,9 +192,9 @@ deliveries, err := bus.Recover(context.Background())
 
 ```go
 // 服务方
-bus.Subscribe("inventory.check", func(ctx context.Context, event eventbus.Event) error {
-	query, _ := eventbus.Decode[Query](event)
-	return bus.Respond(ctx, event, Reply{Available: 42})
+bus.Subscribe("inventory.check", func(ctx context.Context, delivery eventbus.Delivery) error {
+	query, _ := eventbus.Decode[Query](delivery.Event)
+	return bus.Respond(ctx, delivery.Event, Reply{Available: 42})
 })
 
 // 调用方
@@ -205,7 +210,7 @@ if errors.Is(err, eventbus.ErrRequestTimeout) {
 
 ### 投递
 
-- 每个匹配的订阅（或队列组中的一个成员）都会拿到一个不可变的 `Event` 值；`Headers` 通过 copy-on-write 共享内部数据，`Attempt` 在投递副本上从 1 递增。
+- 每个匹配的订阅（或队列组中的一个成员）都会拿到一个不可变的 `Delivery` 值：它包含 `Event`、`Attempt`、订阅 ID/Name。`Attempt` 属于投递关系，不属于事件事实；`Headers` 通过 copy-on-write 共享内部数据。
 - `Publish` 在事件进入每个目标队列后返回；返回 `error` 表示部分目标入队失败（`PublishError`，可用 `errors.Is` 检查 `ErrBackpressure` / `ErrDropped`）。
 - `PublishSync` 等待所有目标 settle（成功/死信/丢弃/超时），返回逐订阅的 `DeliveryResult`；handler 失败也会通过聚合错误返回。
 - `Publish` / `PublishSync` 接收 `Event` 值，调用方在返回后可以继续修改自己的副本，不会影响已入队的事件；payload 本身仍应视为不可变。
@@ -219,6 +224,18 @@ if errors.Is(err, eventbus.ErrRequestTimeout) {
 - 不同 Key 可并行；
 - Key 为空时退化为轮询分配；
 - 失败重试会阻塞该 Key 所在 worker（同 Key 后续事件等待），这是用吞吐换顺序的取舍。
+
+### 时间与重试
+
+- 失败 attempt 之后，`deliver` 不再 `time.Sleep`；它把 `Scheduled{Delivery, DueAt}` 交给 scheduler，等待 due channel。
+- `Clock` 可注入（`WithClock`），测试可以推进虚拟时间，不需要真实等待。
+- 严格 per-key 顺序会等待该 Key 的 retry due；scheduler 让这次等待成为可观察的状态，而不是栈里的 sleep。
+
+### 路由状态
+
+- `routerState` 是 registry + paused + queue-group cursors 的不可变快照。
+- `buildPlan` 是纯函数：输入 matched/paused/allowed/cursors，输出 targets 和新 cursors。
+- 过滤器在 router 锁外执行；若状态在求值期间变化，plan 会重算，skipped metrics 只记录一次。
 
 ### 队列组
 
@@ -235,7 +252,7 @@ if errors.Is(err, eventbus.ErrRequestTimeout) {
 - `RetryPolicy.MaxAttempts` 是总尝试次数（含首次），`1` 表示不重试。
 - 退避按 `InitialBackoff * Multiplier^(attempt-1)` 增长，上限 `MaxBackoff`，可加 ±`Jitter`。
 - `Permanent`、`PanicError` 跳过重试；`RetryIf` 可做更细的错误分类。
-- 重试耗尽或遇到永久错误 → `DeadLetter{Event, SubscriptionName, Attempts, Error, Time}`。
+- 重试耗尽或遇到永久错误 → `DeadLetter{Event, SubscriptionName, Attempts, Error, Time}`；若 Store 实现 `DeadLetterStore`，死信与 durable pending 共用同一条 WAL。
 - DLQ 默认容量 1024，满了淘汰最旧的一条（并计数）；`WithDeadLetterHandler` 可在入队时同步做外部持久化/告警。
 
 ### Durable 与 WAL
@@ -328,9 +345,14 @@ go run ./examples/demo -scenario recovery -v   # -v 打开库日志
 | 旧问题 | 现在的做法 |
 | --- | --- |
 | `Publish` 持有调用方 `*Event`，调用方改 header 可能 data race | `Event` 是值；`Headers` 内部切片不导出，`With/Without` 返回副本 |
-| 订阅变更要清 route cache、维护 epoch | `registry` 是不可变快照，订阅变更写时复制并原子替换 |
-| 计数、WAL ack、死信、tracker 分散在 bus/subscription/job | 全部收敛到 `Bus.complete`；worker 只返回 `deliveryOutcome` 值 |
+| `Attempt` 混在事件事实里 | `Delivery{Event, Attempt, SubscriptionID, SubscriptionName}`；handler 接收 Delivery |
+| 订阅变更要清 route cache、维护 epoch | `routerState` 是不可变快照，registry/paused/cursors 一起替换 |
+| pause 与 group cursor 散落在 runtime 原子量/Map | 统一进 `routerState`；`buildPlan` 是纯函数 |
+| 计数、WAL ack、死信、tracker 分散在 bus/subscription/job | `deliveryOutcome → settlement → Bus.apply` 单一路径 |
+| `time.Sleep` 把重试时间藏在栈里 | `Scheduled` 值 + 可注入 `Clock` + 单 timer scheduler |
+| 同步发布把 tracker 指针塞进 job | job 只带 `waiter` id；`waiterSet` 是边沿注册表 |
 | 重试决策和 jitter 混在循环里 | `decideRetry` / `delay` 是纯函数，随机数由边沿传入 |
+| durable pending 与内存 DLQ 是两份真相 | `DeadLetterStore`：Store 支持时同一 WAL 记录 pending/dead |
 | WAL 解析和文件写入耦合 | `encodeWALRecord` / `decodeWAL` / `foldWAL` 只处理 `[]byte` 与记录值 |
 
 细节见 [ARCHITECTURE.md](ARCHITECTURE.md)。
@@ -342,6 +364,7 @@ go run ./examples/demo -scenario recovery -v   # -v 打开库日志
 ```go
 // 总线
 func New(opts ...BusOption) *Bus
+func WithClock(clock Clock) BusOption
 func (b *Bus) Subscribe(topic string, h HandlerFunc, opts ...SubscriptionOption) (*Subscription, error)
 func (b *Bus) Publish(ctx context.Context, event Event) error
 func (b *Bus) PublishSync(ctx context.Context, event Event) ([]DeliveryResult, error)
@@ -355,22 +378,39 @@ func (b *Bus) Subscriptions() []*Subscription
 func (b *Bus) DeadLetters() []DeadLetter
 func (b *Bus) ReplayDeadLetter(ctx context.Context, id string) error
 
-// 事件
+// 事件 / 投递
 func NewEvent(topic string, payload any) Event
+func NewJSONEvent(topic string, payload any) (Event, error)
 func Decode[T any](event Event) (T, error)
+func (e Event) Validate() error
+func (e Event) DecodeInto(target any) error
 func Permanent(err error) error
 func Permanentf(format string, args ...any) error
+func KindOf(err error) FailureKind
+
+type Delivery struct {
+	Event
+	Attempt          int
+	SubscriptionID   string
+	SubscriptionName string
+}
+type HandlerFunc func(ctx context.Context, delivery Delivery) error
+
+// 时间 / 运行时策略
+type Scheduled struct { Delivery Delivery; DueAt time.Time }
+type Clock interface { Now() time.Time; After(time.Duration) <-chan time.Time }
+type RuntimePolicy struct { Concurrency, BufferSize int; Backpressure BackpressurePolicy }
 
 // 事件值
 func (e Event) WithID(id string) Event
 func (e Event) WithKey(key string) Event
 func (e Event) WithHeader(name, value string) Event
-func (e Event) WithAttempt(attempt int) Event
 func (h Headers) Get(name string) (string, bool)
 func (h Headers) With(name, value string) Headers
 func (h Headers) All() []Header
 
 // 订阅
+func WithRuntimePolicy(policy RuntimePolicy) SubscriptionOption
 func (s *Subscription) Pause()
 func (s *Subscription) Resume()
 func (s *Subscription) Unsubscribe()
@@ -379,6 +419,14 @@ func (s *Subscription) Stats() SubscriptionStats
 // Store
 func NewMemoryStore() *MemoryStore
 func OpenFileStore(path string, opts ...StoreOption) (*FileStore, error)
+type DeadLetterStore interface {
+	AppendDeadLetter(letter DeadLetter) error
+	PendingDeadLetters(ctx context.Context) ([]DeadLetter, error)
+	GetDeadLetter(id string) (DeadLetter, bool)
+	RemoveDeadLetter(id string) error
+	PurgeDeadLetters() (int, error)
+	CountDeadLetters() int
+}
 ```
 
 完整选项见 [options.go](options.go)。
@@ -392,13 +440,20 @@ event-bus-demo/
 ├── event.go             # 不可变 Event / Headers、Decode
 ├── topic.go             # 纯通配符匹配
 ├── retry.go             # RetryPolicy、纯 decideRetry / delay、BackpressurePolicy
+├── delivery.go          # Delivery 值（Event + Attempt + Subscription）
 ├── registry.go          # 不可变订阅快照与匹配
-├── bus.go               # 总线边沿：发布、Recover、Request/Reply、Shutdown
+├── router.go            # routerState（含 pause/cursors）+ 纯 buildPlan
+├── scheduler.go         # Scheduled 值、定时堆、单 timer 边沿
+├── clock.go             # 可注入 Clock
+├── bus.go               # 协调边沿：发布、Recover、Shutdown
+├── request.go           # Request/Reply 适配器
+├── lifecycle.go         # closed/publisher/worker 握手
+├── deadletters.go       # 死信 disposition（store-backed / memory fallback）
 ├── subscription.go      # worker、重试循环、投递结果
-├── settle.go            # deliveryOutcome 与唯一状态提交点 Bus.complete
+├── settle.go            # deliveryOutcome → settlement → apply、waiters
 ├── wal.go               # WAL 编解码（纯）+ FileStore（边沿）
-├── store.go             # Store 接口、MemoryStore
-├── dlq.go               # 死信队列
+├── store.go             # Store / DeadLetterStore 接口、MemoryStore
+├── dlq.go               # 内存死信环形队列（fallback）
 ├── dedupe.go            # TTL 去重缓存
 ├── options.go           # 配置项
 ├── middleware.go        # Handler / Middleware / Chain
@@ -406,7 +461,7 @@ event-bus-demo/
 ├── errors.go            # 错误类型
 ├── doc.go               # 包文档与架构说明
 ├── ARCHITECTURE.md      # 分层、数据流、状态清单、不变量
-├── *_test.go            # 52 个测试（含纯函数测试）+ 3 个 benchmark
+├── *_test.go            # 67 个测试（含纯函数/调度器/计划测试）+ 3 个 benchmark
 └── examples/demo/       # 可运行 demo
 ```
 
@@ -423,14 +478,14 @@ make bench   # go test -run '^$' -bench . -benchmem
 覆盖点包括：通配符匹配、队列组均摊、按 Key 有序、pause/resume、unsubscribe、中间件顺序、
 重试成功/耗尽、永久错误、panic 隔离、两种背压、handler 超时、优雅关闭排空、强制关闭 + WAL 恢复、
 WAL 重开/压缩/损坏检测/torn tail/短写回滚/幂等 ack、请求响应与超时、去重、并发发布（race）、
-调用方事件所有权、注册表并发 churn、纯重试决策/延迟、不可变 Headers、WAL 编解码/fold、指标等。当前语句覆盖率约 81%。
+调用方事件所有权、注册表并发 churn、Delivery 语义、纯重试决策/延迟、可注入时钟、纯路由计划、waiter/settlement、不可变 Headers、WAL 编解码/fold、死信持久化、指标等。当前语句覆盖率约 80%。
 
 在 Apple M4 上的参考结果（仅代表本机）：
 
 ```text
-BenchmarkPublishNoSubscribers-10    49.0 ns/op    32 B/op    2 allocs/op
-BenchmarkPublishSubscribe-10        368.2 ns/op   200 B/op    4 allocs/op
-BenchmarkPublishSync-10             672.7 ns/op   536 B/op    9 allocs/op
+BenchmarkPublishNoSubscribers-10    55.8 ns/op    32 B/op    2 allocs/op
+BenchmarkPublishSubscribe-10        354.7 ns/op    88 B/op    6 allocs/op
+BenchmarkPublishSync-10             819.8 ns/op   424 B/op   11 allocs/op
 ```
 
 ---
@@ -439,7 +494,8 @@ BenchmarkPublishSync-10             672.7 ns/op   536 B/op    9 allocs/op
 
 | 旧 | 新 |
 | --- | --- |
-| `func(ctx, *eventbus.Event)` | `func(ctx, eventbus.Event)` |
+| `func(ctx, *eventbus.Event)` | `func(ctx, eventbus.Delivery)` |
+| `ev.Attempt` | `delivery.Attempt`（Attempt 已移出 Event） |
 | `NewEvent(...) *Event` | `NewEvent(...) Event`（值） |
 | `ev.SetHeader(k, v)` | `ev = ev.WithHeader(k, v)` |
 | `ev.Clone()` | 直接传值（不需要 Clone） |
@@ -448,7 +504,7 @@ BenchmarkPublishSync-10             672.7 ns/op   536 B/op    9 allocs/op
 | `Store.Append(*Event, targets)` | `Store.Append(Event, targets)` |
 | `eventbus.Decode[T](*Event)` | `eventbus.Decode[T](Event)` |
 
-`Event` 的导出字段可以直接读；需要派生新事件时使用 `WithID` / `WithKey` / `WithHeader` / `WithPayload` / `WithTimestamp` / `WithAttempt`。`Headers` 是不可变类型，`Get` / `All` / `With` / `Without` 都不修改原值。
+`Event` 的导出字段可以直接读；需要派生新事件时使用 `WithID` / `WithKey` / `WithHeader` / `WithPayload` / `WithTimestamp`。`Headers` 是不可变类型，`Get` / `All` / `With` / `Without` 都不修改原值。`Delivery` 是“事件 + 投递关系”的不可变值；业务代码应使用 `delivery.Event`。
 
 ---
 
@@ -456,7 +512,9 @@ BenchmarkPublishSync-10             672.7 ns/op   536 B/op    9 allocs/op
 
 - **单进程、无 broker**：换来零依赖、低延迟、启动即用；代价是不能跨进程/跨机器。
 - **每 worker 独立队列**：让 per-key 有序与并发兼得，也简化了背压；代价是缓冲按 worker 切分。
-- **重试在 worker 内进行**：保证同 Key 顺序，但长退避会阻塞该分区。
-- **WAL 只记录 durable 目标**：非 durable 订阅不产生磁盘成本，也没有崩溃保证。
-- **死信视为已确认**：避免毒消息无限重放；需要更强保证时用 `WithDeadLetterHandler` 外置持久化。
+- **retry 由 scheduler 管理，但有序分区仍等待 due**：保证同 Key 顺序；非阻塞重试需要 per-key gate，属于后续阶段。
+- **WAL 记录 durable pending 与 dead letter**：非 durable 的成功投递不入盘；dead letter 在 Store 支持时持久化。
+- **Payload 仍是 `any`**：它是应用边界；durable 场景推荐 `NewJSONEvent`（构造时校验 JSON），handler 用 `Decode`/`DecodeInto` 显式解码。完全 schema 化需要 typed event families 或 codec 注册表。
+- **路由提交有一个短锁**：过滤器在锁外，plan 提交串行化；换取单一 routerState 和可测试的纯 plan。
+- **死信视为已确认**：避免毒消息无限重放；Store 支持 `DeadLetterStore` 时自动持久化，否则可用 `WithDeadLetterHandler` 外置持久化。
 - **JSON payload**：恢复后类型信息丢失，需要 `Decode[T]`；换来零依赖与可读的 WAL。

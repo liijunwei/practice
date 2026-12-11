@@ -15,10 +15,10 @@ import (
 func TestRetryThenSuccess(t *testing.T) {
 	bus := testBus(t)
 	var attempts atomic.Int32
-	if _, err := bus.Subscribe("retry.demo", func(_ context.Context, event Event) error {
+	if _, err := bus.Subscribe("retry.demo", func(_ context.Context, delivery Delivery) error {
 		attempt := attempts.Add(1)
 		if attempt < 3 {
-			return fmt.Errorf("transient failure %d for %s", attempt, event.ID)
+			return fmt.Errorf("transient failure %d for %s", attempt, delivery.Event.ID)
 		}
 		return nil
 	}, WithRetry(RetryPolicy{
@@ -48,7 +48,7 @@ func TestDeadLetterAfterRetriesAndReplay(t *testing.T) {
 	var shouldFail atomic.Bool
 	shouldFail.Store(true)
 	var delivered atomic.Int64
-	if _, err := bus.Subscribe("dlq.demo", func(_ context.Context, _ Event) error {
+	if _, err := bus.Subscribe("dlq.demo", func(_ context.Context, _ Delivery) error {
 		if shouldFail.Load() {
 			return errors.New("service unavailable")
 		}
@@ -97,7 +97,7 @@ func TestDeadLetterAfterRetriesAndReplay(t *testing.T) {
 func TestPermanentErrorSkipsRetries(t *testing.T) {
 	bus := testBus(t)
 	var attempts atomic.Int32
-	if _, err := bus.Subscribe("perm.demo", func(_ context.Context, _ Event) error {
+	if _, err := bus.Subscribe("perm.demo", func(_ context.Context, _ Delivery) error {
 		attempts.Add(1)
 		return Permanent(errors.New("invalid payload"))
 	}); err != nil {
@@ -116,12 +116,12 @@ func TestPermanentErrorSkipsRetries(t *testing.T) {
 
 func TestPanicIsolation(t *testing.T) {
 	bus := testBus(t)
-	if _, err := bus.Subscribe("panic.demo", func(_ context.Context, _ Event) error {
+	if _, err := bus.Subscribe("panic.demo", func(_ context.Context, _ Delivery) error {
 		panic("boom")
 	}, WithName("panicky")); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	if _, err := bus.Subscribe("healthy.demo", func(_ context.Context, _ Event) error {
+	if _, err := bus.Subscribe("healthy.demo", func(_ context.Context, _ Delivery) error {
 		return nil
 	}); err != nil {
 		t.Fatalf("subscribe: %v", err)
@@ -149,7 +149,7 @@ func TestBackpressureDrop(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(gate) }) }
 	t.Cleanup(release)
 	started := make(chan struct{}, 1)
-	if _, err := bus.Subscribe("bp.drop", func(_ context.Context, _ Event) error {
+	if _, err := bus.Subscribe("bp.drop", func(_ context.Context, _ Delivery) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -190,7 +190,7 @@ func TestBackpressureBlockRespectsContext(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(gate) }) }
 	t.Cleanup(release)
 	started := make(chan struct{}, 1)
-	if _, err := bus.Subscribe("bp.block", func(_ context.Context, _ Event) error {
+	if _, err := bus.Subscribe("bp.block", func(_ context.Context, _ Delivery) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -221,7 +221,7 @@ func TestBackpressureBlockRespectsContext(t *testing.T) {
 
 func TestHandlerTimeout(t *testing.T) {
 	bus := testBus(t)
-	if _, err := bus.Subscribe("timeout.demo", func(ctx context.Context, _ Event) error {
+	if _, err := bus.Subscribe("timeout.demo", func(ctx context.Context, _ Delivery) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}, WithHandlerTimeout(10*time.Millisecond), WithRetry(NoRetry())); err != nil {
@@ -239,7 +239,7 @@ func TestHandlerTimeout(t *testing.T) {
 func TestShutdownDrainsQueue(t *testing.T) {
 	bus := New()
 	var delivered atomic.Int64
-	if _, err := bus.Subscribe("drain.demo", func(_ context.Context, _ Event) error {
+	if _, err := bus.Subscribe("drain.demo", func(_ context.Context, _ Delivery) error {
 		time.Sleep(time.Millisecond)
 		delivered.Add(1)
 		return nil
@@ -281,7 +281,7 @@ func TestForcedShutdownKeepsDurableEventsPending(t *testing.T) {
 	}
 	bus := New(WithStore(store), WithDefaultRetry(NoRetry()))
 	started := make(chan struct{}, 1)
-	if _, err := bus.Subscribe("billing.charge", func(ctx context.Context, _ Event) error {
+	if _, err := bus.Subscribe("billing.charge", func(ctx context.Context, _ Delivery) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -325,8 +325,8 @@ func TestForcedShutdownKeepsDurableEventsPending(t *testing.T) {
 	bus2 := New(WithStore(reopened), WithDefaultRetry(NoRetry()))
 	t.Cleanup(func() { _ = bus2.Close() })
 	delivered := make(chan string, events)
-	if _, err := bus2.Subscribe("billing.charge", func(_ context.Context, event Event) error {
-		delivered <- event.ID
+	if _, err := bus2.Subscribe("billing.charge", func(_ context.Context, delivery Delivery) error {
+		delivered <- delivery.Event.ID
 		return nil
 	}, WithDurable("billing")); err != nil {
 		t.Fatalf("resubscribe: %v", err)
@@ -363,7 +363,7 @@ func TestNoSubscribers(t *testing.T) {
 
 func TestSubscriptionStats(t *testing.T) {
 	bus := testBus(t)
-	sub, err := bus.Subscribe("stats.demo", func(_ context.Context, _ Event) error {
+	sub, err := bus.Subscribe("stats.demo", func(_ context.Context, _ Delivery) error {
 		return nil
 	}, WithName("stats-sub"), WithQueueGroup("g"), WithPriority(5))
 	if err != nil {
@@ -388,7 +388,7 @@ func TestDurableRejectedByBackpressureStaysPending(t *testing.T) {
 
 	gate := make(chan struct{})
 	started := make(chan struct{}, 1)
-	if _, err := bus.Subscribe("durable.bp", func(_ context.Context, _ Event) error {
+	if _, err := bus.Subscribe("durable.bp", func(_ context.Context, _ Delivery) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -442,7 +442,7 @@ func TestUnsubscribeUnblocksBlockedPublisher(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(gate) }) }
 	t.Cleanup(release)
 	started := make(chan struct{}, 1)
-	sub, err := bus.Subscribe("unblock.demo", func(_ context.Context, _ Event) error {
+	sub, err := bus.Subscribe("unblock.demo", func(_ context.Context, _ Delivery) error {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -514,8 +514,8 @@ func TestBackpressureDropUsesIdleWorkers(t *testing.T) {
 	}
 
 	var delivered atomic.Int64
-	if _, err := bus.Subscribe("spread.demo", func(_ context.Context, event Event) error {
-		if event.Key == key1 {
+	if _, err := bus.Subscribe("spread.demo", func(_ context.Context, delivery Delivery) error {
+		if delivery.Key == key1 {
 			select {
 			case started <- struct{}{}:
 			default:
@@ -562,5 +562,82 @@ func TestRetryPolicyZeroValueUsesDefaults(t *testing.T) {
 	}
 	if got := NoRetry().normalized().MaxAttempts; got != 1 {
 		t.Fatalf("NoRetry MaxAttempts=%d, want 1", got)
+	}
+}
+
+func TestDeadLettersUseStoreDisposition(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dead.wal")
+	store, err := OpenFileStore(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	bus := New(WithStore(store), WithDefaultRetry(NoRetry()))
+	if _, err := bus.Subscribe("dead.store", func(_ context.Context, _ Delivery) error {
+		return Permanent(errors.New("poison"))
+	}); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	event := NewEvent("dead.store", "payload").WithID("evt-dead")
+	if _, err := bus.PublishSync(context.Background(), event); err == nil {
+		t.Fatal("expected dead-lettered publish error")
+	}
+	if got := bus.DeadLetterCount(); got != 1 {
+		t.Fatalf("dead letters=%d, want 1", got)
+	}
+	letters := bus.DeadLetters()
+	if len(letters) != 1 || letters[0].Event.ID != event.ID {
+		t.Fatalf("unexpected dead letters: %+v", letters)
+	}
+	if err := bus.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	reopened, err := OpenFileStore(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if err := reopened.Compact(); err != nil {
+		t.Fatalf("compact store: %v", err)
+	}
+	bus2 := New(WithStore(reopened), WithDefaultRetry(NoRetry()))
+	t.Cleanup(func() { _ = bus2.Close() })
+	survived := bus2.DeadLetters()
+	if len(survived) != 1 || survived[0].Event.ID != event.ID {
+		t.Fatalf("dead letter did not survive reopen: %+v", survived)
+	}
+	if survived[0].Error != "poison" || survived[0].Attempts != 1 {
+		t.Fatalf("dead letter fact=%+v", survived[0])
+	}
+
+	delivered := make(chan struct{}, 1)
+	if _, err := bus2.Subscribe("dead.store", func(_ context.Context, _ Delivery) error {
+		delivered <- struct{}{}
+		return nil
+	}); err != nil {
+		t.Fatalf("subscribe replay: %v", err)
+	}
+	if err := bus2.ReplayDeadLetter(context.Background(), survived[0].ID); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	waitValue(t, delivered, time.Second)
+	waitIdle(t, bus2, time.Second)
+	if got := bus2.DeadLetterCount(); got != 0 {
+		t.Fatalf("dead letters after replay=%d, want 0", got)
+	}
+	if err := bus2.Close(); err != nil {
+		t.Fatalf("close bus2: %v", err)
+	}
+
+	final, err := OpenFileStore(path)
+	if err != nil {
+		t.Fatalf("reopen final: %v", err)
+	}
+	defer final.Close()
+	letters, err = final.PendingDeadLetters(context.Background())
+	if err != nil {
+		t.Fatalf("pending dead letters: %v", err)
+	}
+	if len(letters) != 0 {
+		t.Fatalf("dead letter removal did not persist: %+v", letters)
 	}
 }

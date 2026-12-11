@@ -32,6 +32,8 @@ type BusStats struct {
 	Queued int
 	// Subscriptions is the number of registered subscriptions.
 	Subscriptions int
+	// ScheduledRetries is the number of retries waiting in the scheduler.
+	ScheduledRetries int
 	// DeadLetters is the number of entries currently in the DLQ.
 	DeadLetters int
 	// DeadLettersDropped is the number of DLQ entries evicted because the

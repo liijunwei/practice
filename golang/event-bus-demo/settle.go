@@ -8,7 +8,7 @@ import (
 )
 
 // deliveryStatus is the final state of one delivery. It is a value; the
-// transition into edge state happens only in Bus.complete.
+// transition into edge state happens only in Bus.apply.
 type deliveryStatus uint8
 
 const (
@@ -32,7 +32,7 @@ func (s deliveryStatus) String() string {
 }
 
 // deliveryOutcome is the immutable result of the delivery loop. It carries no
-// pointers to mutable bus state; Bus.complete turns it into metrics, WAL acks,
+// pointers to mutable bus state; the edge turns it into metrics, WAL acks,
 // dead letters and synchronous-publish results.
 type deliveryOutcome struct {
 	status      deliveryStatus
@@ -52,88 +52,131 @@ func abandonedOutcome(attempts, failures int, err, lastFailure error) deliveryOu
 	}
 }
 
-// job is the immutable delivery request plus the edge-only synchronous waiter.
+// job is an immutable delivery request. waiter is an edge-registry id (0 for
+// asynchronous publishes), not a pointer to a caller's mutex or channel.
 type job struct {
-	event   Event
-	sub     *Subscription
-	tracker *deliveryTracker
-	once    sync.Once
+	delivery Delivery
+	sub      *Subscription
+	waiter   uint64
 }
 
-// complete is the single place where a delivery stops being a value and starts
-// being edge state. Metrics, durable acknowledgements, dead letters and
-// PublishSync results all flow through here.
-func (b *Bus) complete(j *job, outcome deliveryOutcome) {
-	j.once.Do(func() {
-		sub := j.sub
-		// Keep the in-flight counter raised until every edge effect (WAL ack,
-		// dead letter, tracker) has been applied. WaitIdle therefore means
-		// "fully settled", not "handler returned".
-		defer func() {
-			b.stats.inFlight.Add(-1)
-			sub.stats.inFlight.Add(-1)
-		}()
-		if outcome.failures > 0 {
-			b.stats.failed.Add(uint64(outcome.failures))
-			sub.stats.failed.Add(uint64(outcome.failures))
-		}
-		if retried := outcome.attempts - 1; retried > 0 {
-			b.stats.retried.Add(uint64(retried))
-			sub.stats.retried.Add(uint64(retried))
-		}
-		if outcome.lastFailure != nil {
-			sub.recordError(outcome.lastFailure)
-		}
+// settlement is the value form of "what happened and what must be recorded".
+// It contains no pointers to mutable bus state except the immutable delivery.
+type settlement struct {
+	delivery   Delivery
+	sub        *Subscription
+	status     deliveryStatus
+	attempts   int
+	failures   int
+	err        error
+	lastError  error
+	ackStore   bool
+	deadLetter *DeadLetter
+	waiter     uint64
+}
 
-		result := DeliveryResult{
-			SubscriptionID:   sub.spec.id,
-			SubscriptionName: sub.spec.name,
+func newSettlement(j job, outcome deliveryOutcome) settlement {
+	s := settlement{
+		delivery:  j.delivery,
+		sub:       j.sub,
+		status:    outcome.status,
+		attempts:  outcome.attempts,
+		failures:  outcome.failures,
+		err:       outcome.err,
+		lastError: outcome.lastFailure,
+		ackStore:  outcome.status != statusAbandoned,
+		waiter:    j.waiter,
+	}
+	if outcome.status == statusDeadLettered {
+		s.deadLetter = &DeadLetter{
+			Event:            j.delivery.Event,
+			SubscriptionID:   j.delivery.SubscriptionID,
+			SubscriptionName: j.delivery.SubscriptionName,
+			Topic:            j.delivery.Event.Topic,
 			Attempts:         outcome.attempts,
+			Error:            errorText(outcome.err),
 		}
+	}
+	return s
+}
 
-		switch outcome.status {
-		case statusDelivered:
-			b.stats.delivered.Add(1)
-			sub.stats.delivered.Add(1)
-			result.Delivered = true
-			b.ackDurable(j)
+// complete computes a settlement, then applies it at the edge.
+func (b *Bus) complete(j job, outcome deliveryOutcome) {
+	b.apply(newSettlement(j, outcome))
+}
 
-		case statusSkipped:
-			b.stats.skipped.Add(1)
-			sub.stats.skipped.Add(1)
-			sub.stats.deduped.Add(1)
-			result.Skipped = true
-			b.ackDurable(j)
+// apply is the single place where a delivery stops being a value and starts
+// being edge state. Metrics, durable acknowledgements, dead letters and
+// synchronous-publish waiters all flow through here.
+func (b *Bus) apply(s settlement) {
+	defer func() {
+		b.stats.inFlight.Add(-1)
+		s.sub.stats.inFlight.Add(-1)
+	}()
 
-		case statusDeadLettered:
-			b.stats.deadLettered.Add(1)
-			sub.stats.deadLettered.Add(1)
-			b.dlq.add(DeadLetter{
-				Event:            j.event,
-				SubscriptionID:   sub.spec.id,
-				SubscriptionName: sub.spec.name,
-				Topic:            j.event.Topic,
-				Attempts:         outcome.attempts,
-				Error:            errorText(outcome.err),
-			})
-			result.Err = fmt.Errorf("dead-lettered after %d attempt(s): %w", outcome.attempts, outcome.err)
-			b.ackDurable(j)
+	if s.failures > 0 {
+		b.stats.failed.Add(uint64(s.failures))
+		s.sub.stats.failed.Add(uint64(s.failures))
+	}
+	if retried := s.attempts - 1; retried > 0 {
+		b.stats.retried.Add(uint64(retried))
+		s.sub.stats.retried.Add(uint64(retried))
+	}
+	if s.lastError != nil {
+		s.sub.recordError(s.lastError)
+	}
 
-		case statusAbandoned:
-			b.stats.abandoned.Add(1)
-			result.Err = outcome.err
+	result := DeliveryResult{
+		SubscriptionID:   s.delivery.SubscriptionID,
+		SubscriptionName: s.delivery.SubscriptionName,
+		Attempts:         s.attempts,
+	}
+
+	switch s.status {
+	case statusDelivered:
+		b.stats.delivered.Add(1)
+		s.sub.stats.delivered.Add(1)
+		result.Delivered = true
+
+	case statusSkipped:
+		b.stats.skipped.Add(1)
+		s.sub.stats.skipped.Add(1)
+		s.sub.stats.deduped.Add(1)
+		result.Skipped = true
+
+	case statusDeadLettered:
+		b.stats.deadLettered.Add(1)
+		s.sub.stats.deadLettered.Add(1)
+		if s.deadLetter != nil {
+			letter := *s.deadLetter
+			if letter.ID == "" {
+				letter.ID = NewID()
+			}
+			if letter.Time.IsZero() {
+				letter.Time = b.clock.Now()
+			}
+			b.deadLetters.add(letter)
 		}
+		result.Err = fmt.Errorf("dead-lettered after %d attempt(s): %w", s.attempts, s.err)
 
-		if j.tracker != nil {
-			j.tracker.add(result)
-		}
-		b.log.Debug("delivery settled",
-			"subscription", sub.spec.name,
-			"event_id", j.event.ID,
-			"status", outcome.status.String(),
-			"attempts", outcome.attempts,
-			"error", outcome.err)
-	})
+	case statusAbandoned:
+		b.stats.abandoned.Add(1)
+		result.Err = s.err
+	}
+
+	if s.ackStore {
+		b.ackDurable(s)
+	}
+	if s.waiter != 0 {
+		b.waiters.finish(s.waiter, result)
+	}
+
+	b.log.Debug("delivery settled",
+		"subscription", s.delivery.SubscriptionName,
+		"event_id", s.delivery.Event.ID,
+		"status", s.status.String(),
+		"attempts", s.attempts,
+		"error", s.err)
 }
 
 func errorText(err error) string {
@@ -145,20 +188,20 @@ func errorText(err error) string {
 
 // ackDurable settles the durable store entry for a completed delivery.
 // Abandoned deliveries intentionally skip this so Recover can replay them.
-func (b *Bus) ackDurable(j *job) {
-	name := j.sub.spec.durable
+func (b *Bus) ackDurable(s settlement) {
+	name := s.sub.spec.durable
 	if name == "" || b.store == nil {
 		return
 	}
-	if err := b.store.Ack(j.event.ID, name); err != nil {
+	if err := b.store.Ack(s.delivery.Event.ID, name); err != nil {
 		b.log.Error("failed to acknowledge durable event",
-			"event_id", j.event.ID, "durable", name, "error", err)
+			"event_id", s.delivery.Event.ID, "durable", name, "error", err)
 	}
 }
 
 // recordRejected accounts for an event that never entered a subscription
 // queue. The caller has already reserved the in-flight slot.
-func (b *Bus) recordRejected(sub *Subscription, event Event, tracker *deliveryTracker, err error) {
+func (b *Bus) recordRejected(sub *Subscription, event Event, waiter uint64, err error) {
 	defer func() {
 		b.stats.inFlight.Add(-1)
 		sub.stats.inFlight.Add(-1)
@@ -175,8 +218,8 @@ func (b *Bus) recordRejected(sub *Subscription, event Event, tracker *deliveryTr
 		}
 	}
 
-	if tracker != nil {
-		tracker.add(DeliveryResult{
+	if waiter != 0 {
+		b.waiters.finish(waiter, DeliveryResult{
 			SubscriptionID:   sub.spec.id,
 			SubscriptionName: sub.spec.name,
 			Dropped:          true,
@@ -199,9 +242,59 @@ type DeliveryResult struct {
 	Err              error
 }
 
-// deliveryTracker coordinates a synchronous publish. Every target job must call
-// add exactly once, including rejected enqueues.
-type deliveryTracker struct {
+// waiterSet is the edge registry for synchronous publishers. Jobs carry only a
+// numeric waiter id, never a pointer to the caller's synchronization object.
+type waiterSet struct {
+	mu      sync.Mutex
+	next    uint64
+	waiters map[uint64]*waiter
+}
+
+func newWaiterSet() *waiterSet {
+	return &waiterSet{waiters: make(map[uint64]*waiter)}
+}
+
+func (s *waiterSet) add(targets int) uint64 {
+	s.mu.Lock()
+	s.next++
+	id := s.next
+	s.waiters[id] = newWaiter(targets)
+	s.mu.Unlock()
+	return id
+}
+
+func (s *waiterSet) finish(id uint64, result DeliveryResult) {
+	if id == 0 {
+		return
+	}
+	s.mu.Lock()
+	waiter := s.waiters[id]
+	s.mu.Unlock()
+	if waiter != nil {
+		waiter.add(result)
+	}
+}
+
+func (s *waiterSet) wait(ctx context.Context, id uint64) ([]DeliveryResult, error) {
+	s.mu.Lock()
+	waiter := s.waiters[id]
+	s.mu.Unlock()
+	if waiter == nil {
+		return nil, nil
+	}
+	return waiter.wait(ctx)
+}
+
+func (s *waiterSet) release(id uint64) {
+	if id == 0 {
+		return
+	}
+	s.mu.Lock()
+	delete(s.waiters, id)
+	s.mu.Unlock()
+}
+
+type waiter struct {
 	mu        sync.Mutex
 	remaining int
 	results   []DeliveryResult
@@ -209,35 +302,35 @@ type deliveryTracker struct {
 	closeOnce sync.Once
 }
 
-func newDeliveryTracker(targets int) *deliveryTracker {
-	tracker := &deliveryTracker{remaining: targets, done: make(chan struct{})}
-	if targets == 0 {
-		tracker.closeOnce.Do(func() { close(tracker.done) })
+func newWaiter(targets int) *waiter {
+	w := &waiter{remaining: targets, done: make(chan struct{})}
+	if targets <= 0 {
+		w.closeOnce.Do(func() { close(w.done) })
 	}
-	return tracker
+	return w
 }
 
-func (t *deliveryTracker) add(result DeliveryResult) {
-	t.mu.Lock()
-	t.results = append(t.results, result)
-	t.remaining--
-	finished := t.remaining <= 0
-	t.mu.Unlock()
+func (w *waiter) add(result DeliveryResult) {
+	w.mu.Lock()
+	w.results = append(w.results, result)
+	w.remaining--
+	finished := w.remaining <= 0
+	w.mu.Unlock()
 	if finished {
-		t.closeOnce.Do(func() { close(t.done) })
+		w.closeOnce.Do(func() { close(w.done) })
 	}
 }
 
-func (t *deliveryTracker) wait(ctx context.Context) ([]DeliveryResult, error) {
+func (w *waiter) wait(ctx context.Context) ([]DeliveryResult, error) {
 	select {
-	case <-t.done:
+	case <-w.done:
 	case <-ctx.Done():
 	}
-	t.mu.Lock()
-	results := append([]DeliveryResult(nil), t.results...)
-	t.mu.Unlock()
+	w.mu.Lock()
+	results := append([]DeliveryResult(nil), w.results...)
+	w.mu.Unlock()
 	select {
-	case <-t.done:
+	case <-w.done:
 		return results, nil
 	default:
 		return results, ctx.Err()

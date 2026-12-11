@@ -56,15 +56,20 @@ func TestEventWithReturnsCopy(t *testing.T) {
 	changed := base.
 		WithID("evt-1").
 		WithKey("customer-1").
-		WithHeader("tenant", "acme").
-		WithAttempt(3)
+		WithHeader("tenant", "acme")
 
-	if base.ID == "evt-1" || base.Key != "" || base.GetHeader("tenant") != "" || base.Attempt != 0 {
+	if base.ID == "evt-1" || base.Key != "" || base.GetHeader("tenant") != "" {
 		t.Fatalf("base was mutated: %+v", base)
 	}
 	if changed.ID != "evt-1" || changed.Key != "customer-1" ||
-		changed.GetHeader("tenant") != "acme" || changed.Attempt != 3 {
+		changed.GetHeader("tenant") != "acme" {
 		t.Fatalf("unexpected changed event: %+v", changed)
+	}
+
+	delivery := Delivery{Event: changed, Attempt: 3, SubscriptionID: "sub-1", SubscriptionName: "worker"}
+	next := delivery.WithAttempt(4)
+	if delivery.Attempt != 3 || next.Attempt != 4 {
+		t.Fatalf("delivery attempt mutated: %d -> %d", delivery.Attempt, next.Attempt)
 	}
 
 	raw, err := json.Marshal(changed)
@@ -80,6 +85,80 @@ func TestEventWithReturnsCopy(t *testing.T) {
 	}
 	if !decoded.Timestamp.Equal(changed.Timestamp) {
 		t.Fatalf("timestamp changed: %v != %v", decoded.Timestamp, changed.Timestamp)
+	}
+}
+
+func TestFailureKind(t *testing.T) {
+	cause := errors.New("boom")
+	permanent := Permanent(cause)
+	if KindOf(permanent) != FailurePermanent || !IsPermanent(permanent) {
+		t.Fatalf("kind=%v permanent=%v", KindOf(permanent), IsPermanent(permanent))
+	}
+	if !errors.Is(permanent, cause) {
+		t.Fatal("Failure must unwrap to its cause")
+	}
+	if KindOf(cause) != FailureRetryable || IsPermanent(cause) {
+		t.Fatal("plain error should be retryable")
+	}
+	if KindOf(&PanicError{Value: "boom"}) != FailurePoison || !IsPermanent(&PanicError{}) {
+		t.Fatal("panic must be poison/permanent")
+	}
+	if Permanent(nil) != nil {
+		t.Fatal("Permanent(nil) must be nil")
+	}
+}
+
+func TestNewJSONEvent(t *testing.T) {
+	event, err := NewJSONEvent("orders.created", map[string]int{"id": 3})
+	if err != nil {
+		t.Fatalf("NewJSONEvent: %v", err)
+	}
+	var payload map[string]int
+	if err := event.DecodeInto(&payload); err != nil || payload["id"] != 3 {
+		t.Fatalf("payload=%v err=%v", payload, err)
+	}
+	if _, err := NewJSONEvent("orders.*", nil); err == nil {
+		t.Fatal("expected invalid topic error")
+	}
+	if _, err := NewJSONEvent("orders.created", make(chan int)); err == nil {
+		t.Fatal("expected non-JSON payload error")
+	}
+}
+
+func TestEventValidateAndDecodeInto(t *testing.T) {
+	valid := NewEvent("orders.created", map[string]int{"id": 1})
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid event: %v", err)
+	}
+	if err := (Event{}).Validate(); err == nil {
+		t.Fatal("empty event should be invalid")
+	}
+	badTopic := valid.WithTopic("orders.*")
+	if err := badTopic.Validate(); err == nil {
+		t.Fatal("wildcard publish topic should be invalid")
+	}
+	noID := valid.WithID("")
+	if err := noID.Validate(); err == nil {
+		t.Fatal("event without ID should be invalid")
+	}
+
+	var payload struct {
+		ID int `json:"id"`
+	}
+	if err := valid.DecodeInto(&payload); err != nil || payload.ID != 1 {
+		t.Fatalf("DecodeInto=%+v err=%v", payload, err)
+	}
+}
+
+func TestRuntimePolicyOption(t *testing.T) {
+	cfg := defaultSubscriptionConfig()
+	WithRuntimePolicy(RuntimePolicy{
+		Concurrency:  3,
+		BufferSize:   9,
+		Backpressure: BackpressureDrop,
+	})(&cfg)
+	if cfg.concurrency != 3 || cfg.bufferSize != 9 || cfg.backpressure != BackpressureDrop {
+		t.Fatalf("runtime policy not applied: %+v", cfg)
 	}
 }
 
@@ -215,7 +294,7 @@ func TestWALCodecRoundTrip(t *testing.T) {
 	}
 
 	index := foldWAL(state.records)
-	record, ok := index["evt-7"]
+	record, ok := index.pending["evt-7"]
 	if !ok {
 		t.Fatal("event missing from folded index")
 	}
@@ -234,8 +313,56 @@ func TestWALCodecRoundTrip(t *testing.T) {
 
 	ack := walRecord{Op: "ack", ID: "evt-7", Target: "a"}
 	index = foldWAL([]walRecord{put, ack})
-	if got := index["evt-7"].Targets; len(got) != 1 || got[0] != "b" {
+	if got := index.pending["evt-7"].Targets; len(got) != 1 || got[0] != "b" {
 		t.Fatalf("targets after ack=%v", got)
+	}
+}
+
+func TestWALDeadLetters(t *testing.T) {
+	event := NewEvent("dead.demo", map[string]string{"id": "x"}).WithID("evt-dead")
+	storedEvent, err := newStoredEvent(event)
+	if err != nil {
+		t.Fatalf("stored event: %v", err)
+	}
+	letter := DeadLetter{
+		ID:               "dl-1",
+		Event:            event,
+		SubscriptionID:   "sub-1",
+		SubscriptionName: "worker",
+		Topic:            "dead.demo",
+		Attempts:         3,
+		Error:            "boom",
+		Time:             time.Unix(100, 0),
+	}
+	storedLetter, err := newStoredDeadLetter(letter)
+	if err != nil {
+		t.Fatalf("stored letter: %v", err)
+	}
+	put := walRecord{Op: "put", Event: storedEvent, Targets: []string{"worker"}}
+	dead := walRecord{Op: "dead", Dead: storedLetter}
+
+	index := foldWAL([]walRecord{put, dead})
+	if len(index.dead) != 1 {
+		t.Fatalf("dead letters=%d, want 1", len(index.dead))
+	}
+	got := index.dead["dl-1"]
+	if got.SubscriptionName != "worker" || got.Attempts != 3 || got.Error != "boom" {
+		t.Fatalf("dead letter=%+v", got)
+	}
+	if got.Event.ID != "evt-dead" || got.Event.Topic != "dead.demo" {
+		t.Fatalf("dead event=%+v", got.Event)
+	}
+	if len(index.pending) != 1 {
+		t.Fatalf("pending=%d, want 1", len(index.pending))
+	}
+
+	index = foldWAL([]walRecord{put, dead, {Op: "undead", ID: "dl-1"}})
+	if len(index.dead) != 0 {
+		t.Fatalf("undead failed: %d", len(index.dead))
+	}
+	index = foldWAL([]walRecord{put, dead, {Op: "purge-dead"}})
+	if len(index.dead) != 0 {
+		t.Fatalf("purge-dead failed: %d", len(index.dead))
 	}
 }
 

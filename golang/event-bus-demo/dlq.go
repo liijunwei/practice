@@ -34,8 +34,12 @@ func newDeadLetterQueue(capacity int, onDead func(DeadLetter)) *deadLetterQueue 
 }
 
 func (q *deadLetterQueue) add(dl DeadLetter) {
-	dl.ID = NewID()
-	dl.Time = time.Now()
+	if dl.ID == "" {
+		dl.ID = NewID()
+	}
+	if dl.Time.IsZero() {
+		dl.Time = time.Now()
+	}
 
 	q.mu.Lock()
 	if len(q.items) >= q.capacity {

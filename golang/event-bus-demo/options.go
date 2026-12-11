@@ -11,6 +11,7 @@ type BusOption func(*busConfig)
 type busConfig struct {
 	logger       *slog.Logger
 	store        Store
+	clock        Clock
 	dlqCapacity  int
 	onDeadLetter func(DeadLetter)
 	middleware   []Middleware
@@ -33,13 +34,24 @@ func WithLogger(logger *slog.Logger) BusOption {
 	}
 }
 
-// WithStore enables durable subscriptions and Recover using store.
+// WithClock injects the edge's clock. Useful for deterministic retry tests.
+func WithClock(clock Clock) BusOption {
+	return func(c *busConfig) {
+		if clock != nil {
+			c.clock = clock
+		}
+	}
+}
+
+// WithStore enables durable subscriptions and Recover using store. If the store
+// also implements DeadLetterStore, dead letters are persisted in the same log.
 func WithStore(store Store) BusOption {
 	return func(c *busConfig) { c.store = store }
 }
 
-// WithDeadLetterCapacity bounds the in-memory dead-letter queue. When full,
-// the oldest entry is evicted.
+// WithDeadLetterCapacity bounds the in-memory dead-letter fallback. It applies
+// when no store implements DeadLetterStore, or when persistent dead-letter
+// writes fail. When full, the oldest entry is evicted.
 func WithDeadLetterCapacity(capacity int) BusOption {
 	return func(c *busConfig) {
 		if capacity > 0 {
@@ -48,9 +60,10 @@ func WithDeadLetterCapacity(capacity int) BusOption {
 	}
 }
 
-// WithDeadLetterHandler registers a callback invoked for every dead letter.
-// The callback runs on the delivering worker goroutine and must not block for
-// long or call Shutdown/Unsubscribe; panics in the callback are recovered.
+// WithDeadLetterHandler registers a callback invoked for every dead letter,
+// whether it was persisted in a store or added to the memory fallback. The
+// callback runs on the delivering worker goroutine and must not block for long
+// or call Shutdown/Unsubscribe; panics in the callback are recovered.
 func WithDeadLetterHandler(fn func(DeadLetter)) BusOption {
 	return func(c *busConfig) { c.onDeadLetter = fn }
 }
@@ -185,6 +198,28 @@ func WithHandlerTimeout(d time.Duration) SubscriptionOption {
 // running inside bus-wide middleware.
 func WithSubscriptionMiddleware(mw ...Middleware) SubscriptionOption {
 	return func(c *subscriptionConfig) { c.middleware = append(c.middleware, mw...) }
+}
+
+// RuntimePolicy groups the mechanism knobs of a subscription, separate from its
+// semantic options (topic, group, ordering, filter). It is a convenience value
+// for callers that want to keep execution policy in one place.
+type RuntimePolicy struct {
+	Concurrency  int
+	BufferSize   int
+	Backpressure BackpressurePolicy
+}
+
+// WithRuntimePolicy applies a RuntimePolicy. Semantic options remain the same.
+func WithRuntimePolicy(policy RuntimePolicy) SubscriptionOption {
+	return func(c *subscriptionConfig) {
+		if policy.Concurrency > 0 {
+			c.concurrency = policy.Concurrency
+		}
+		if policy.BufferSize > 0 {
+			c.bufferSize = policy.BufferSize
+		}
+		c.backpressure = policy.Backpressure
+	}
 }
 
 // WithBackpressure sets the policy used when the subscription queue is full.
