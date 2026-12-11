@@ -57,6 +57,7 @@ func New(opts ...BusOption) *Bus {
 		cfg.clock = realClock{}
 	}
 	cfg.defaultRetry = cfg.defaultRetry.normalized()
+	assert(cfg.defaultRetry.MaxAttempts > 0, "New: default retry policy has no attempts")
 
 	bus := &Bus{
 		cfg:         cfg,
@@ -69,6 +70,10 @@ func New(opts ...BusOption) *Bus {
 		waiters:     newWaiterSet(),
 	}
 	bus.router.Store(newRouterState())
+	assert(bus.lifecycle != nil, "New: nil lifecycle")
+	assert(bus.scheduler != nil, "New: nil scheduler")
+	assert(bus.deadLetters != nil, "New: nil dead-letter service")
+	assert(bus.waiters != nil, "New: nil waiter set")
 	bus.scheduler.start()
 	return bus
 }
@@ -119,6 +124,9 @@ func (b *Bus) Subscribe(topic string, handler HandlerFunc, opts ...SubscriptionO
 	}
 
 	sub := newSubscription(b, id, b.seq, topic, handler, cfg)
+	assert(sub != nil, "Subscribe: newSubscription returned nil")
+	assert(sub.spec.id == id, "Subscribe: subscription id mismatch")
+	assert(sub.spec.name != "", "Subscribe: subscription has no display name")
 	b.router.Store(state.withRegistry(current.add(sub)))
 	b.routerMu.Unlock()
 
@@ -176,6 +184,8 @@ func (b *Bus) publish(ctx context.Context, event Event, wait bool) ([]DeliveryRe
 		ctx = context.Background()
 	}
 	event = b.normalizeEvent(event)
+	assert(event.ID != "", "publish: normalized event has no id")
+	assert(!event.Timestamp.IsZero(), "publish: normalized event has no timestamp")
 	if err := event.Validate(); err != nil {
 		return nil, err
 	}
@@ -192,10 +202,13 @@ func (b *Bus) publish(ctx context.Context, event Event, wait bool) ([]DeliveryRe
 		return nil, nil
 	}
 
+	assert(len(targets) > 0, "publish: empty target list after zero check")
 	var durableTargets []string
 	for _, sub := range targets {
+		assert(sub != nil, "publish: nil target subscription")
 		if sub.spec.durable != "" {
 			durableTargets = append(durableTargets, sub.spec.durable)
+			assert(b.store != nil, "publish: durable subscription without a store")
 		}
 	}
 	if b.store != nil && len(durableTargets) > 0 {
@@ -208,6 +221,7 @@ func (b *Bus) publish(ctx context.Context, event Event, wait bool) ([]DeliveryRe
 	var waiterID uint64
 	if wait {
 		waiterID = b.waiters.add(len(targets))
+		assert(waiterID != 0, "publish: waiter id is zero")
 	}
 
 	var enqueueFailures []error
@@ -272,6 +286,7 @@ func (b *Bus) normalizeEvent(event Event) Event {
 func (b *Bus) targetsFor(event Event) []*Subscription {
 	for {
 		state := b.router.Load()
+		assert(state != nil, "targetsFor: nil router state")
 		matched := state.registry.matching(event.Topic)
 		if len(matched) == 0 {
 			return nil
@@ -293,6 +308,7 @@ func (b *Bus) targetsFor(event Event) []*Subscription {
 			continue
 		}
 		plan := buildPlan(matched, state.paused, allowed, state.cursors)
+		assert(len(plan.targets) <= len(matched), "targetsFor: plan exceeds candidates")
 		if plan.cursorsMoved {
 			b.router.Store(state.withCursors(plan.cursors))
 		}
@@ -368,7 +384,9 @@ func (b *Bus) Recover(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return deliveries, err
 		}
+		assert(record.Event.ID != "", "Recover: pending event has no id")
 		for _, target := range record.Targets {
+			assert(target != "", "Recover: empty durable target")
 			sub := reg.durableByName(target)
 			if sub == nil || !sub.active.Load() {
 				b.log.Warn("durable subscription is not registered, keeping event pending",
@@ -494,7 +512,7 @@ func (b *Bus) Stats() BusStats {
 	for _, sub := range subs {
 		queued += sub.queueDepth()
 	}
-	return BusStats{
+	stats := BusStats{
 		Published:          b.stats.published.Load(),
 		Delivered:          b.stats.delivered.Load(),
 		Failed:             b.stats.failed.Load(),
@@ -512,6 +530,9 @@ func (b *Bus) Stats() BusStats {
 		DeadLettersDropped: b.deadLetters.dropped(),
 		Closed:             b.lifecycle.isClosed(),
 	}
+	assert(stats.InFlight >= 0, "Stats: negative in-flight count")
+	assert(stats.Queued >= 0, "Stats: negative queued count")
+	return stats
 }
 
 // DeadLetters returns a snapshot of the dead-letter store, oldest first.

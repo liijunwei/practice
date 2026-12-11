@@ -69,6 +69,7 @@ func (s *scheduler) start() { go s.run() }
 // Schedule adds scheduled to the heap and returns a channel closed when it is
 // due. The scheduler does not block the caller.
 func (s *scheduler) Schedule(scheduled Scheduled) <-chan struct{} {
+	assert(scheduled.Delivery.Event.ID != "", "scheduler.Schedule: delivery has no event id")
 	entry := &scheduledEntry{scheduled: scheduled, ready: make(chan struct{})}
 	s.mu.Lock()
 	if s.closed {
@@ -109,12 +110,15 @@ func (s *scheduler) run() {
 			}
 		}
 
+		assert(len(s.queue) > 0, "scheduler.run: empty queue after length check")
 		next := s.queue[0]
+		assert(next != nil && next.ready != nil, "scheduler.run: invalid queue entry")
 		now := s.clock.Now()
 		if !next.scheduled.DueAt.After(now) {
 			heap.Pop(&s.queue)
-			close(next.ready)
 			s.pending.Add(-1)
+			assert(s.pending.Load() >= 0, "scheduler: pending count underflow")
+			close(next.ready)
 			s.mu.Unlock()
 			continue
 		}
@@ -138,12 +142,15 @@ func (s *scheduler) shutdown() {
 		s.mu.Unlock()
 		return
 	}
+	assert(int64(len(s.queue)) == s.pending.Load(), "scheduler.shutdown: queue/pending mismatch")
 	s.closed = true
 	for len(s.queue) > 0 {
 		entry := heap.Pop(&s.queue).(*scheduledEntry)
-		close(entry.ready)
 		s.pending.Add(-1)
+		assert(s.pending.Load() >= 0, "scheduler.shutdown: pending count underflow")
+		close(entry.ready)
 	}
+	assert(s.pending.Load() == 0, "scheduler.shutdown: pending count not drained")
 	s.mu.Unlock()
 }
 

@@ -30,6 +30,8 @@ func newDeadLetterService(log *slog.Logger, store Store, capacity int, onDead fu
 }
 
 func (s *deadLetterService) add(letter DeadLetter) {
+	assert(letter.Event.ID != "", "deadLetterService.add: event has no id")
+	assert(letter.SubscriptionID != "", "deadLetterService.add: subscription has no id")
 	if letter.ID == "" {
 		letter.ID = NewID()
 	}
@@ -68,6 +70,7 @@ func (s *deadLetterService) count() int {
 }
 
 func (s *deadLetterService) get(id string) (DeadLetter, bool) {
+	assert(id != "", "deadLetterService.get: empty id")
 	if letter, ok := s.memory.get(id); ok {
 		return letter, true
 	}
@@ -80,6 +83,7 @@ func (s *deadLetterService) get(id string) (DeadLetter, bool) {
 }
 
 func (s *deadLetterService) remove(id string) bool {
+	assert(id != "", "deadLetterService.remove: empty id")
 	if s.memory.remove(id) {
 		return true
 	}

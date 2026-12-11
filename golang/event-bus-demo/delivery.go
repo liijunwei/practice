@@ -12,12 +12,15 @@ type Delivery struct {
 
 // WithAttempt returns a copy with a different attempt number.
 func (d Delivery) WithAttempt(attempt int) Delivery {
+	assert(attempt >= 0, "Delivery.WithAttempt: negative attempt")
 	d.Attempt = attempt
 	return d
 }
 
 // WithSubscription returns a copy attributed to another subscription.
 func (d Delivery) WithSubscription(id, name string) Delivery {
+	assert(id != "", "Delivery.WithSubscription: empty subscription id")
+	assert(name != "", "Delivery.WithSubscription: empty subscription name")
 	d.SubscriptionID = id
 	d.SubscriptionName = name
 	return d

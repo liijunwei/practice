@@ -51,6 +51,7 @@ Bus.apply (edge)
 | `registry.go` | 不可变订阅快照：add / remove / matching |
 | `router.go` | `routerState`、`routePlan`、`buildPlan` |
 | `errors.go` | `FailureKind` / `Failure` / `KindOf` |
+| `assert.go` | 始终开启的内部不变量断言（`InvariantError`） |
 | `wal.go` 编解码 | `encodeWALRecord`、`decodeWAL`、`foldWAL` |
 | `store.go` 值操作 | `mergeTargets`、`withoutTarget`、`sortPending`、`sortDeadLetters` |
 
@@ -84,14 +85,17 @@ Bus.apply (edge)
 3. **路由是一个值。**
    - `routerState` 包含 registry、paused、group cursors；订阅/暂停/游标推进都产生新快照。
    - `buildPlan` 是纯函数；过滤器在锁外求值，状态变化时重算，不记录重复 metrics。
-4. **时间是值。**
+4. **内部不变量用断言，不用 error。**
+   - `assert(cond, ...)` 永远开启；违反表示库的 bug，panic `InvariantError`。
+   - 用户输入、I/O 错误、关闭状态仍然走 error，避免把正常失败变成崩溃。
+5. **时间是值。**
    - retry 变成 `Scheduled{Delivery, DueAt}`，由单 timer goroutine 管理。
    - `Clock` 可注入；测试可以 `Advance`，不需要真实 sleep。
    - 严格 per-key 顺序仍要求 worker 等待 retry due；但等待的对象是可观察的 scheduler，而不是 `time.Sleep`。
-5. **结算是值。**
+6. **结算是值。**
    - `deliveryOutcome` → `settlement` → `apply`。
    - `InFlight` 在 apply 的 defer 中最后递减，归零表示所有边沿效果已完成。
-6. **工作日志只有一条。**
+7. **工作日志只有一条。**
    - 当 Store 实现 `DeadLetterStore` 时，durable pending（`put`/`ack`）与 dead letter（`dead`/`undead`/`purge-dead`）共用同一个 WAL。
    - 内存 DLQ 仅作为无 Store 或持久化失败时的 fallback。
 

@@ -27,6 +27,7 @@ type storedEvent struct {
 }
 
 func newStoredEvent(event Event) (*storedEvent, error) {
+	assert(event.ID != "", "newStoredEvent: event has no id")
 	raw, err := event.PayloadBytes()
 	if err != nil {
 		return nil, fmt.Errorf("eventbus: encode event %q payload: %w", event.ID, err)
@@ -45,6 +46,7 @@ func newStoredEvent(event Event) (*storedEvent, error) {
 }
 
 func (stored *storedEvent) toEvent() Event {
+	assert(stored != nil, "storedEvent.toEvent: nil stored event")
 	event := Event{
 		ID:        stored.ID,
 		Topic:     stored.Topic,
@@ -71,6 +73,8 @@ type storedDeadLetter struct {
 }
 
 func newStoredDeadLetter(letter DeadLetter) (*storedDeadLetter, error) {
+	assert(letter.ID != "", "newStoredDeadLetter: dead letter has no id")
+	assert(letter.Event.ID != "", "newStoredDeadLetter: event has no id")
 	event, err := newStoredEvent(letter.Event)
 	if err != nil {
 		return nil, err
@@ -316,6 +320,7 @@ func OpenFileStore(path string, opts ...StoreOption) (*FileStore, error) {
 		return nil, fmt.Errorf("eventbus: stat store %q: %w", path, err)
 	}
 	index := foldWAL(state.records)
+	assert(index.pending != nil && index.dead != nil, "OpenFileStore: nil folded index")
 	return &FileStore{
 		path:       path,
 		file:       file,
@@ -353,6 +358,7 @@ func (f *FileStore) Append(event Event, targets []string) error {
 		record = PendingRecord{Event: event}
 	}
 	record.Targets = mergeTargets(record.Targets, normalized)
+	assert(len(record.Targets) > 0, "FileStore.Append: empty target list after merge")
 	f.pending[event.ID] = record
 	return nil
 }
@@ -376,6 +382,7 @@ func (f *FileStore) Ack(eventID, target string) error {
 		return err
 	}
 	record.Targets = withoutTarget(record.Targets, target)
+	assert(len(record.Targets) < len(f.pending[eventID].Targets), "FileStore.Ack: target was not removed")
 	if len(record.Targets) == 0 {
 		delete(f.pending, eventID)
 		return nil
@@ -386,6 +393,23 @@ func (f *FileStore) Ack(eventID, target string) error {
 
 // encodeWALRecord is the pure encoder for one log line.
 func encodeWALRecord(record walRecord) ([]byte, error) {
+	assert(record.Op != "", "encodeWALRecord: empty op")
+	switch record.Op {
+	case "put":
+		assert(record.Event != nil, "encodeWALRecord: put without event")
+		assert(record.Event.ID != "", "encodeWALRecord: put event has no id")
+		assert(len(record.Targets) > 0, "encodeWALRecord: put without targets")
+	case "ack":
+		assert(record.ID != "" && record.Target != "", "encodeWALRecord: ack without id/target")
+	case "dead":
+		assert(record.Dead != nil, "encodeWALRecord: dead without dead letter")
+		assert(record.Dead.ID != "", "encodeWALRecord: dead letter has no id")
+	case "undead":
+		assert(record.ID != "", "encodeWALRecord: undead without id")
+	case "purge-dead":
+	default:
+		assert(false, "encodeWALRecord: unknown op %q", record.Op)
+	}
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return nil, fmt.Errorf("eventbus: encode store record: %w", err)
@@ -480,6 +504,8 @@ func (f *FileStore) CountDeadLetters() int {
 }
 
 func (f *FileStore) writeLocked(record walRecord) error {
+	assert(f.file != nil, "FileStore.writeLocked: nil file")
+	assert(f.offset >= 0, "FileStore.writeLocked: negative offset %d", f.offset)
 	record.Time = time.Now()
 	raw, err := encodeWALRecord(record)
 	if err != nil {

@@ -12,20 +12,25 @@ type routerState struct {
 }
 
 func newRouterState() *routerState {
-	return &routerState{
+	state := &routerState{
 		registry: newRegistry(),
 		paused:   make(map[string]struct{}),
 		cursors:  make(map[string]uint64),
 	}
+	assert(state.registry != nil && state.paused != nil && state.cursors != nil, "newRouterState: nil state")
+	return state
 }
 
 // withRegistry returns a new state with another registry snapshot. The paused
 // and cursor maps are immutable, so they can be shared.
 func (s *routerState) withRegistry(reg *registry) *routerState {
+	assert(reg != nil, "routerState.withRegistry: nil registry")
+	assert(s.paused != nil && s.cursors != nil, "routerState.withRegistry: nil state map")
 	return &routerState{registry: reg, paused: s.paused, cursors: s.cursors}
 }
 
 func (s *routerState) withoutSubscription(sub *Subscription) *routerState {
+	assert(sub != nil, "routerState.withoutSubscription: nil subscription")
 	paused := make(map[string]struct{}, len(s.paused))
 	for id := range s.paused {
 		if id != sub.spec.id {
@@ -40,6 +45,7 @@ func (s *routerState) withoutSubscription(sub *Subscription) *routerState {
 }
 
 func (s *routerState) withPaused(id string, paused bool) *routerState {
+	assert(id != "", "routerState.withPaused: empty subscription id")
 	next := make(map[string]struct{}, len(s.paused)+1)
 	for existing := range s.paused {
 		next[existing] = struct{}{}
@@ -53,6 +59,7 @@ func (s *routerState) withPaused(id string, paused bool) *routerState {
 }
 
 func (s *routerState) withCursors(cursors map[string]uint64) *routerState {
+	assert(cursors != nil, "routerState.withCursors: nil cursors")
 	return &routerState{registry: s.registry, paused: s.paused, cursors: cursors}
 }
 
@@ -77,6 +84,8 @@ func buildPlan(matched []*Subscription, paused map[string]struct{}, allowed map[
 	var groupOrder []string
 
 	for _, sub := range matched {
+		assert(sub != nil, "buildPlan: nil matched subscription")
+		assert(sub.spec.id != "", "buildPlan: subscription has no id")
 		if _, isPaused := paused[sub.spec.id]; isPaused {
 			continue
 		}
@@ -102,11 +111,21 @@ func buildPlan(matched []*Subscription, paused map[string]struct{}, allowed map[
 		}
 		for _, key := range groupOrder {
 			members := groups[key]
+			assert(len(members) > 0, "buildPlan: empty group %q", key)
 			cursor := nextCursors[key]
 			index := int(cursor % uint64(len(members)))
+			assert(index >= 0 && index < len(members), "buildPlan: group cursor out of range: %d/%d", index, len(members))
 			selected = append(selected, members[index])
 			nextCursors[key] = cursor + 1
 		}
+	}
+
+	assert(len(selected) <= len(matched), "buildPlan: selected more targets than candidates")
+	seen := make(map[string]struct{}, len(selected))
+	for _, sub := range selected {
+		_, duplicate := seen[sub.spec.id]
+		assert(!duplicate, "buildPlan: duplicate selected subscription %q", sub.spec.id)
+		seen[sub.spec.id] = struct{}{}
 	}
 
 	sort.SliceStable(selected, func(i, j int) bool {
@@ -124,5 +143,8 @@ func buildPlan(matched []*Subscription, paused map[string]struct{}, allowed map[
 }
 
 func groupKey(sub *Subscription) string {
+	assert(sub != nil, "groupKey: nil subscription")
+	assert(sub.spec.topic != "", "groupKey: empty topic")
+	assert(sub.spec.group != "", "groupKey: empty group")
 	return sub.spec.topic + "\x00" + sub.spec.group
 }

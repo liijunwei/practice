@@ -76,6 +76,24 @@ type settlement struct {
 }
 
 func newSettlement(j job, outcome deliveryOutcome) settlement {
+	assert(j.sub != nil, "newSettlement: nil subscription")
+	assert(j.delivery.Event.ID != "", "newSettlement: event has no id")
+	assert(outcome.status <= statusAbandoned, "newSettlement: unknown delivery status %d", outcome.status)
+	assert(outcome.attempts >= 0, "newSettlement: negative attempts")
+	assert(outcome.failures >= 0, "newSettlement: negative failures")
+	assert(outcome.failures <= outcome.attempts, "newSettlement: more failures than attempts")
+	if outcome.status == statusSkipped {
+		assert(outcome.attempts == 0, "newSettlement: skipped delivery has attempts")
+	}
+	if outcome.status == statusDelivered || outcome.status == statusDeadLettered {
+		assert(outcome.attempts > 0, "newSettlement: %s delivery has no attempt", outcome.status)
+	}
+	if outcome.status == statusDeadLettered {
+		assert(outcome.err != nil, "newSettlement: dead letter without error")
+	}
+	if outcome.status == statusDelivered {
+		assert(outcome.err == nil, "newSettlement: delivered event has an error")
+	}
 	s := settlement{
 		delivery:  j.delivery,
 		sub:       j.sub,
@@ -109,7 +127,16 @@ func (b *Bus) complete(j job, outcome deliveryOutcome) {
 // being edge state. Metrics, durable acknowledgements, dead letters and
 // synchronous-publish waiters all flow through here.
 func (b *Bus) apply(s settlement) {
+	assert(s.sub != nil, "apply: nil subscription")
+	assert(s.delivery.Event.ID != "", "apply: event has no id")
+	assert(s.sub.spec.id == s.delivery.SubscriptionID, "apply: subscription id mismatch")
+	assert(s.sub.spec.name == s.delivery.SubscriptionName, "apply: subscription name mismatch")
+	assert(s.ackStore == (s.status != statusAbandoned), "apply: ackStore/status mismatch")
+	assert(b.deadLetters != nil, "apply: nil dead-letter service")
+	assert(b.waiters != nil, "apply: nil waiter set")
 	defer func() {
+		assert(b.stats.inFlight.Load() > 0, "apply: bus in-flight underflow")
+		assert(s.sub.stats.inFlight.Load() > 0, "apply: subscription in-flight underflow")
 		b.stats.inFlight.Add(-1)
 		s.sub.stats.inFlight.Add(-1)
 	}()
@@ -139,29 +166,33 @@ func (b *Bus) apply(s settlement) {
 		result.Delivered = true
 
 	case statusSkipped:
+		assert(s.attempts == 0, "apply: skipped delivery has attempts")
 		b.stats.skipped.Add(1)
 		s.sub.stats.skipped.Add(1)
 		s.sub.stats.deduped.Add(1)
 		result.Skipped = true
 
 	case statusDeadLettered:
+		assert(s.deadLetter != nil, "apply: dead-lettered without a dead letter value")
 		b.stats.deadLettered.Add(1)
 		s.sub.stats.deadLettered.Add(1)
-		if s.deadLetter != nil {
-			letter := *s.deadLetter
-			if letter.ID == "" {
-				letter.ID = NewID()
-			}
-			if letter.Time.IsZero() {
-				letter.Time = b.clock.Now()
-			}
-			b.deadLetters.add(letter)
+		letter := *s.deadLetter
+		if letter.ID == "" {
+			letter.ID = NewID()
 		}
+		if letter.Time.IsZero() {
+			letter.Time = b.clock.Now()
+		}
+		b.deadLetters.add(letter)
 		result.Err = fmt.Errorf("dead-lettered after %d attempt(s): %w", s.attempts, s.err)
 
 	case statusAbandoned:
+		assert(!s.ackStore, "apply: abandoned delivery must not acknowledge the store")
 		b.stats.abandoned.Add(1)
 		result.Err = s.err
+
+	default:
+		assert(false, "apply: unknown delivery status %d", s.status)
 	}
 
 	if s.ackStore {
@@ -190,9 +221,10 @@ func errorText(err error) string {
 // Abandoned deliveries intentionally skip this so Recover can replay them.
 func (b *Bus) ackDurable(s settlement) {
 	name := s.sub.spec.durable
-	if name == "" || b.store == nil {
+	if name == "" {
 		return
 	}
+	assert(b.store != nil, "ackDurable: durable subscription without a store")
 	if err := b.store.Ack(s.delivery.Event.ID, name); err != nil {
 		b.log.Error("failed to acknowledge durable event",
 			"event_id", s.delivery.Event.ID, "durable", name, "error", err)
@@ -202,7 +234,12 @@ func (b *Bus) ackDurable(s settlement) {
 // recordRejected accounts for an event that never entered a subscription
 // queue. The caller has already reserved the in-flight slot.
 func (b *Bus) recordRejected(sub *Subscription, event Event, waiter uint64, err error) {
+	assert(sub != nil, "recordRejected: nil subscription")
+	assert(event.ID != "", "recordRejected: event has no id")
+	assert(sub.spec.id != "", "recordRejected: subscription has no id")
 	defer func() {
+		assert(b.stats.inFlight.Load() > 0, "recordRejected: bus in-flight underflow")
+		assert(sub.stats.inFlight.Load() > 0, "recordRejected: subscription in-flight underflow")
 		b.stats.inFlight.Add(-1)
 		sub.stats.inFlight.Add(-1)
 	}()
@@ -255,6 +292,7 @@ func newWaiterSet() *waiterSet {
 }
 
 func (s *waiterSet) add(targets int) uint64 {
+	assert(targets > 0, "waiterSet.add: targets must be positive")
 	s.mu.Lock()
 	s.next++
 	id := s.next
@@ -312,9 +350,11 @@ func newWaiter(targets int) *waiter {
 
 func (w *waiter) add(result DeliveryResult) {
 	w.mu.Lock()
+	assert(w.remaining > 0, "waiter: completed more times than it has targets")
 	w.results = append(w.results, result)
 	w.remaining--
-	finished := w.remaining <= 0
+	assert(w.remaining >= 0, "waiter: remaining went negative")
+	finished := w.remaining == 0
 	w.mu.Unlock()
 	if finished {
 		w.closeOnce.Do(func() { close(w.done) })

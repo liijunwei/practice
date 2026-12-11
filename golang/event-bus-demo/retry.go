@@ -78,6 +78,7 @@ type retryDecision struct {
 // value in [-1, 1], supplied by the caller so this function stays deterministic
 // and testable.
 func decideRetry(policy RetryPolicy, attempt int, err error, jitter float64) retryDecision {
+	assert(attempt >= 1, "decideRetry: attempt must be at least 1")
 	if err == nil || attempt >= policy.MaxAttempts || IsPermanent(err) {
 		return retryDecision{}
 	}
@@ -90,6 +91,7 @@ func decideRetry(policy RetryPolicy, attempt int, err error, jitter float64) ret
 // delay returns the wait after failed attempt n (1-based). It is pure: all
 // randomness comes in through jitter.
 func (p RetryPolicy) delay(attempt int, jitter float64) time.Duration {
+	assert(attempt >= 1, "RetryPolicy.delay: attempt must be at least 1")
 	if jitter < -1 {
 		jitter = -1
 	}

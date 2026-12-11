@@ -117,7 +117,7 @@ func TestSchedulerCloseReleasesWaiters(t *testing.T) {
 	scheduler := newScheduler(clock)
 	scheduler.start()
 
-	ready := scheduler.Schedule(Scheduled{DueAt: clock.Now().Add(time.Hour)})
+	ready := scheduler.Schedule(Scheduled{Delivery: Delivery{Event: NewEvent("scheduler.close", nil)}, DueAt: clock.Now().Add(time.Hour)})
 	scheduler.close()
 	select {
 	case <-ready:

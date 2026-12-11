@@ -27,13 +27,12 @@ type deadLetterQueue struct {
 }
 
 func newDeadLetterQueue(capacity int, onDead func(DeadLetter)) *deadLetterQueue {
-	if capacity <= 0 {
-		capacity = 1024
-	}
+	assert(capacity > 0, "newDeadLetterQueue: capacity must be positive")
 	return &deadLetterQueue{capacity: capacity, onDead: onDead}
 }
 
 func (q *deadLetterQueue) add(dl DeadLetter) {
+	assert(dl.Event.ID != "", "deadLetterQueue.add: event has no id")
 	if dl.ID == "" {
 		dl.ID = NewID()
 	}
@@ -49,6 +48,7 @@ func (q *deadLetterQueue) add(dl DeadLetter) {
 	} else {
 		q.items = append(q.items, dl)
 	}
+	assert(len(q.items) <= q.capacity, "deadLetterQueue.add: queue exceeds capacity")
 	q.mu.Unlock()
 
 	if q.onDead != nil {

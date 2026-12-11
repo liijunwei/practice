@@ -17,6 +17,8 @@ type dedupeCache struct {
 }
 
 func newDedupeCache(window time.Duration, capacity int) *dedupeCache {
+	assert(window > 0, "newDedupeCache: window must be positive")
+	assert(capacity > 0, "newDedupeCache: capacity must be positive")
 	return &dedupeCache{
 		window:   window,
 		capacity: capacity,
@@ -26,9 +28,10 @@ func newDedupeCache(window time.Duration, capacity int) *dedupeCache {
 
 // Contains reports whether id was recorded within the dedupe window.
 func (d *dedupeCache) Contains(id string) bool {
-	if d == nil || id == "" {
+	if d == nil {
 		return false
 	}
+	assert(id != "", "dedupeCache.Contains: empty event id")
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -45,9 +48,10 @@ func (d *dedupeCache) Contains(id string) bool {
 
 // Add records id as processed.
 func (d *dedupeCache) Add(id string) {
-	if d == nil || id == "" {
+	if d == nil {
 		return
 	}
+	assert(id != "", "dedupeCache.Add: empty event id")
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -61,6 +65,7 @@ func (d *dedupeCache) Add(id string) {
 	if d.ops%1024 == 0 {
 		d.sweepLocked(now)
 	}
+	assert(len(d.seen) <= d.capacity+1, "dedupeCache.Add: cache exceeded capacity before eviction")
 	for len(d.seen) > d.capacity && len(d.order) > 0 {
 		oldest := d.order[0]
 		d.order = d.order[1:]
@@ -68,6 +73,7 @@ func (d *dedupeCache) Add(id string) {
 			delete(d.seen, oldest)
 		}
 	}
+	assert(len(d.seen) <= d.capacity, "dedupeCache.Add: cache still exceeds capacity")
 }
 
 func (d *dedupeCache) sweepLocked(now time.Time) {

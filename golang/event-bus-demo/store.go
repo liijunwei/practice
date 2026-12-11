@@ -114,10 +114,12 @@ type MemoryStore struct {
 
 // NewMemoryStore creates an empty in-memory store.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{
+	store := &MemoryStore{
 		records: make(map[string]PendingRecord),
 		dead:    make(map[string]DeadLetter),
 	}
+	assert(store.records != nil && store.dead != nil, "NewMemoryStore: nil index")
+	return store
 }
 
 // Append implements Store.
@@ -139,6 +141,7 @@ func (m *MemoryStore) Append(event Event, targets []string) error {
 		record = PendingRecord{Event: event}
 	}
 	record.Targets = mergeTargets(record.Targets, normalized)
+	assert(len(record.Targets) > 0, "MemoryStore.Append: empty targets after merge")
 	m.records[event.ID] = record
 	return nil
 }
@@ -154,7 +157,9 @@ func (m *MemoryStore) Ack(eventID, target string) error {
 	if !ok {
 		return nil
 	}
+	previous := len(record.Targets)
 	record.Targets = withoutTarget(record.Targets, target)
+	assert(len(record.Targets) < previous, "MemoryStore.Ack: target was not removed")
 	if len(record.Targets) == 0 {
 		delete(m.records, eventID)
 		return nil

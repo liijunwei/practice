@@ -42,6 +42,15 @@ func newRegistry() *registry {
 }
 
 func (r *registry) add(sub *Subscription) *registry {
+	assert(sub != nil, "registry.add: nil subscription")
+	assert(sub.spec.id != "", "registry.add: subscription has no id")
+	assert(sub.spec.name != "", "registry.add: subscription %q has no name", sub.spec.id)
+	assert(sub.spec.topic != "", "registry.add: subscription %q has no topic", sub.spec.id)
+	assert(sub.spec.seq > 0, "registry.add: subscription %q has invalid sequence %d", sub.spec.id, sub.spec.seq)
+	assert(!r.hasName(sub.spec.name), "registry.add: duplicate name %q", sub.spec.name)
+	if sub.spec.durable != "" {
+		assert(r.durableByName(sub.spec.durable) == nil, "registry.add: duplicate durable name %q", sub.spec.durable)
+	}
 	subs := make([]*Subscription, len(r.subs)+1)
 	copy(subs, r.subs)
 	subs[len(r.subs)] = sub
@@ -60,16 +69,23 @@ func (r *registry) add(sub *Subscription) *registry {
 	}
 	names[sub.spec.name] = struct{}{}
 
-	return &registry{subs: subs, durable: durable, names: names}
+	next := &registry{subs: subs, durable: durable, names: names}
+	assert(len(next.names) == len(next.subs), "registry.add: names/subs size mismatch")
+	return next
 }
 
 func (r *registry) remove(sub *Subscription) *registry {
+	assert(sub != nil, "registry.remove: nil subscription")
 	subs := make([]*Subscription, 0, len(r.subs))
+	found := false
 	for _, existing := range r.subs {
 		if existing != sub {
 			subs = append(subs, existing)
+		} else {
+			found = true
 		}
 	}
+	assert(found, "registry.remove: subscription %q is not registered", sub.spec.id)
 
 	durable := maps.Clone(r.durable)
 	if durable == nil {
@@ -85,7 +101,9 @@ func (r *registry) remove(sub *Subscription) *registry {
 	}
 	delete(names, sub.spec.name)
 
-	return &registry{subs: subs, durable: durable, names: names}
+	next := &registry{subs: subs, durable: durable, names: names}
+	assert(len(next.names) == len(next.subs), "registry.remove: names/subs size mismatch")
+	return next
 }
 
 func (r *registry) hasName(name string) bool {
@@ -100,6 +118,7 @@ func (r *registry) durableByName(name string) *Subscription {
 // matching returns the subscriptions whose topic pattern matches topic. It is a
 // pure read of the immutable snapshot.
 func (r *registry) matching(topic string) []*Subscription {
+	assert(topic != "", "registry.matching: empty topic")
 	if len(r.subs) == 0 {
 		return nil
 	}

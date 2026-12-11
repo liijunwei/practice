@@ -26,6 +26,7 @@ func (b *Bus) Request(ctx context.Context, topic string, payload any, opts ...Re
 	}
 
 	replyTopic := "_reply." + NewID()
+	assert(replyTopic != "", "Request: empty reply topic")
 	responses := make(chan Event, 1)
 	sub, err := b.Subscribe(replyTopic, func(_ context.Context, delivery Delivery) error {
 		select {
@@ -42,6 +43,8 @@ func (b *Bus) Request(ctx context.Context, topic string, payload any, opts ...Re
 	request := NewEvent(topic, payload).
 		WithHeader(HeaderReplyTo, replyTopic).
 		WithHeader(HeaderCorrelationID, NewID())
+	assert(request.GetHeader(HeaderReplyTo) != "", "Request: missing reply-to header")
+	assert(request.GetHeader(HeaderCorrelationID) != "", "Request: missing correlation id")
 	if err := b.Publish(ctx, request); err != nil {
 		return Event{}, err
 	}

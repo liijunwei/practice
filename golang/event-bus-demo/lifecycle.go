@@ -22,12 +22,16 @@ type lifecycle struct {
 
 func newLifecycle() *lifecycle {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &lifecycle{
+	lifecycle := &lifecycle{
 		stopCh:     make(chan struct{}),
 		workerStop: make(chan struct{}),
 		runCtx:     ctx,
 		cancel:     cancel,
 	}
+	assert(lifecycle.stopCh != nil, "newLifecycle: nil stop channel")
+	assert(lifecycle.workerStop != nil, "newLifecycle: nil worker stop channel")
+	assert(lifecycle.runCtx != nil, "newLifecycle: nil run context")
+	return lifecycle
 }
 
 // beginPublish reserves a publisher slot. It holds the read lock across

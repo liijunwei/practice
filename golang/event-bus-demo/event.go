@@ -60,6 +60,7 @@ func (h Headers) Value(name string) string {
 
 // All returns a copy of the headers in stable insertion order.
 func (h Headers) All() []Header {
+	assertNoDuplicateHeaders(h)
 	if len(h.pairs) == 0 {
 		return nil
 	}
@@ -69,6 +70,7 @@ func (h Headers) All() []Header {
 // With returns a new Headers with name set to value. Existing keys are
 // replaced, and the original Headers is left untouched.
 func (h Headers) With(name, value string) Headers {
+	assertNoDuplicateHeaders(h)
 	next := make([]Header, 0, len(h.pairs)+1)
 	replaced := false
 	for _, pair := range h.pairs {
@@ -82,11 +84,14 @@ func (h Headers) With(name, value string) Headers {
 	if !replaced {
 		next = append(next, Header{Name: name, Value: value})
 	}
-	return Headers{pairs: next}
+	headers := Headers{pairs: next}
+	assertNoDuplicateHeaders(headers)
+	return headers
 }
 
 // Without returns a new Headers without name.
 func (h Headers) Without(name string) Headers {
+	assertNoDuplicateHeaders(h)
 	if len(h.pairs) == 0 {
 		return h
 	}
@@ -117,6 +122,15 @@ func (h *Headers) UnmarshalJSON(data []byte) error {
 	}
 	h.pairs = headersFromMap(object).pairs
 	return nil
+}
+
+func assertNoDuplicateHeaders(h Headers) {
+	seen := make(map[string]struct{}, len(h.pairs))
+	for _, pair := range h.pairs {
+		_, duplicate := seen[pair.Name]
+		assert(!duplicate, "Headers: duplicate header %q", pair.Name)
+		seen[pair.Name] = struct{}{}
+	}
 }
 
 func headersFromMap(object map[string]string) Headers {

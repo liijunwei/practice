@@ -29,6 +29,7 @@ make bench        # 基准测试
 | 背压显式化 | 队列满时可选择阻塞（默认）、丢弃（`ErrDropped`）或报错（`ErrBackpressure`） |
 | 幂等消费 | `WithDedupe` 在时间窗口内按 event ID 去重，缓解至少一次投递的重复 |
 | 可观测 | 总线/订阅级原子计数：发布、成功、失败、重试、死信、丢弃、过滤、积压、待调度重试 |
+| 内部不变量 | 始终开启的 `assert` + `InvariantError`；用户输入/I/O 仍返回 error |
 
 **边界（重要）**：
 
@@ -440,6 +441,7 @@ event-bus-demo/
 ├── event.go             # 不可变 Event / Headers、Decode
 ├── topic.go             # 纯通配符匹配
 ├── retry.go             # RetryPolicy、纯 decideRetry / delay、BackpressurePolicy
+├── assert.go            # 始终开启的内部不变量断言 + InvariantError
 ├── delivery.go          # Delivery 值（Event + Attempt + Subscription）
 ├── registry.go          # 不可变订阅快照与匹配
 ├── router.go            # routerState（含 pause/cursors）+ 纯 buildPlan
@@ -461,7 +463,7 @@ event-bus-demo/
 ├── errors.go            # 错误类型
 ├── doc.go               # 包文档与架构说明
 ├── ARCHITECTURE.md      # 分层、数据流、状态清单、不变量
-├── *_test.go            # 67 个测试（含纯函数/调度器/计划测试）+ 3 个 benchmark
+├── *_test.go            # 68 个测试（含纯函数/调度器/计划/断言测试）+ 3 个 benchmark
 └── examples/demo/       # 可运行 demo
 ```
 
@@ -478,14 +480,14 @@ make bench   # go test -run '^$' -bench . -benchmem
 覆盖点包括：通配符匹配、队列组均摊、按 Key 有序、pause/resume、unsubscribe、中间件顺序、
 重试成功/耗尽、永久错误、panic 隔离、两种背压、handler 超时、优雅关闭排空、强制关闭 + WAL 恢复、
 WAL 重开/压缩/损坏检测/torn tail/短写回滚/幂等 ack、请求响应与超时、去重、并发发布（race）、
-调用方事件所有权、注册表并发 churn、Delivery 语义、纯重试决策/延迟、可注入时钟、纯路由计划、waiter/settlement、不可变 Headers、WAL 编解码/fold、死信持久化、指标等。当前语句覆盖率约 80%。
+调用方事件所有权、注册表并发 churn、Delivery 语义、纯重试决策/延迟、可注入时钟、纯路由计划、waiter/settlement、不可变 Headers、WAL 编解码/fold、死信持久化、内部不变量断言、指标等。当前语句覆盖率约 81%。
 
 在 Apple M4 上的参考结果（仅代表本机）：
 
 ```text
-BenchmarkPublishNoSubscribers-10    55.8 ns/op    32 B/op    2 allocs/op
-BenchmarkPublishSubscribe-10        354.7 ns/op    88 B/op    6 allocs/op
-BenchmarkPublishSync-10             819.8 ns/op   424 B/op   11 allocs/op
+BenchmarkPublishNoSubscribers-10    53.5 ns/op    32 B/op    2 allocs/op
+BenchmarkPublishSubscribe-10        392.0 ns/op    88 B/op    6 allocs/op
+BenchmarkPublishSync-10             880.2 ns/op   424 B/op   11 allocs/op
 ```
 
 ---
@@ -516,5 +518,6 @@ BenchmarkPublishSync-10             819.8 ns/op   424 B/op   11 allocs/op
 - **WAL 记录 durable pending 与 dead letter**：非 durable 的成功投递不入盘；dead letter 在 Store 支持时持久化。
 - **Payload 仍是 `any`**：它是应用边界；durable 场景推荐 `NewJSONEvent`（构造时校验 JSON），handler 用 `Decode`/`DecodeInto` 显式解码。完全 schema 化需要 typed event families 或 codec 注册表。
 - **路由提交有一个短锁**：过滤器在锁外，plan 提交串行化；换取单一 routerState 和可测试的纯 plan。
+- **不变量用 assert，不用 error**：assert 永远开启，违反即 panic（`InvariantError`），表示库的 bug；topic/handler/JSON 等用户输入仍然返回 error。
 - **死信视为已确认**：避免毒消息无限重放；Store 支持 `DeadLetterStore` 时自动持久化，否则可用 `WithDeadLetterHandler` 外置持久化。
 - **JSON payload**：恢复后类型信息丢失，需要 `Decode[T]`；换来零依赖与可读的 WAL。

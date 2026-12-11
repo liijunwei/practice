@@ -412,3 +412,17 @@ func TestDecodeWALMissingNewline(t *testing.T) {
 		t.Fatalf("unexpected state: %+v", state)
 	}
 }
+
+func TestAssertPanicsInvariantError(t *testing.T) {
+	defer func() {
+		recovered := recover()
+		if recovered == nil {
+			t.Fatal("assert(true) or assert(false) did not panic")
+		}
+		if _, ok := recovered.(*InvariantError); !ok {
+			t.Fatalf("panic type=%T, want *InvariantError", recovered)
+		}
+	}()
+	assert(true, "this must not panic")
+	assert(false, "boom %d", 7)
+}

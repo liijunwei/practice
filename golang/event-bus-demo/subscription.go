@@ -37,6 +37,11 @@ type worker struct {
 }
 
 func newSubscription(bus *Bus, id string, seq uint64, topic string, handler HandlerFunc, cfg subscriptionConfig) *Subscription {
+	assert(bus != nil, "newSubscription: nil bus")
+	assert(id != "", "newSubscription: empty id")
+	assert(topic != "", "newSubscription: empty topic")
+	assert(handler != nil, "newSubscription: nil handler")
+	assert(cfg.concurrency > 0, "newSubscription: concurrency must be positive")
 	retry := bus.cfg.defaultRetry
 	if cfg.retry != nil {
 		retry = cfg.retry.normalized()
@@ -73,6 +78,8 @@ func newSubscription(bus *Bus, id string, seq uint64, topic string, handler Hand
 	if cfg.dedupeWindow > 0 {
 		sub.dedupe = newDedupeCache(cfg.dedupeWindow, cfg.dedupeCapacity)
 	}
+	assert(name != "", "newSubscription: empty display name")
+	assert(retry.MaxAttempts > 0, "newSubscription: retry policy has no attempts")
 	sub.active.Store(true)
 
 	perWorker := cfg.bufferSize / cfg.concurrency
@@ -82,7 +89,9 @@ func newSubscription(bus *Bus, id string, seq uint64, topic string, handler Hand
 	sub.workers = make([]*worker, cfg.concurrency)
 	for i := range sub.workers {
 		sub.workers[i] = &worker{sub: sub, ch: make(chan job, perWorker)}
+		assert(sub.workers[i].ch != nil, "newSubscription: nil worker channel")
 	}
+	assert(len(sub.workers) > 0, "newSubscription: no workers")
 	return sub
 }
 
@@ -128,6 +137,7 @@ func (s *Subscription) Resume() {
 // attempt is allowed to finish. It is not safe to call from inside the
 // subscription's own handler.
 func (s *Subscription) Unsubscribe() {
+	assert(s.closingCh != nil && s.stopCh != nil, "Unsubscribe: nil lifecycle channel")
 	if !s.active.CompareAndSwap(true, false) {
 		return
 	}
@@ -166,6 +176,8 @@ func (s *Subscription) Stats() SubscriptionStats {
 	if last := s.lastError.Load(); last != nil {
 		stats.LastError, _ = last.(string)
 	}
+	assert(stats.InFlight >= 0, "Subscription.Stats: negative in-flight count")
+	assert(stats.QueueDepth >= 0, "Subscription.Stats: negative queue depth")
 	return stats
 }
 
@@ -185,6 +197,8 @@ func (s *Subscription) queueDepth() int {
 }
 
 func (s *Subscription) enqueue(ctx context.Context, j job) error {
+	assert(j.sub == s, "enqueue: job belongs to another subscription")
+	assert(j.delivery.Event.ID != "", "enqueue: event has no id")
 	select {
 	case <-s.closingCh:
 		return ErrSubscriptionClosed
@@ -242,6 +256,7 @@ func (s *Subscription) enqueue(ctx context.Context, j job) error {
 // are allowed. Events with a key that must stay ordered have exactly one
 // eligible worker; unkeyed/unordered events may use any free worker.
 func (s *Subscription) targetWorkers(event Event) (first int, spread bool) {
+	assert(len(s.workers) > 0, "targetWorkers: subscription has no workers")
 	if len(s.workers) == 1 {
 		return 0, false
 	}
@@ -252,6 +267,7 @@ func (s *Subscription) targetWorkers(event Event) (first int, spread bool) {
 }
 
 func (s *Subscription) trySend(first int, spread bool, j job) bool {
+	assert(first >= 0 && first < len(s.workers), "trySend: worker index %d out of range", first)
 	if !spread {
 		select {
 		case s.workers[first].ch <- j:
@@ -343,6 +359,8 @@ func (s *Subscription) process(j job) {
 // deliver runs the retry loop and returns a value describing the final state.
 // It does not mutate bus state; the side effects happen in Bus.complete.
 func (s *Subscription) deliver(j job) deliveryOutcome {
+	assert(j.sub == s, "deliver: job belongs to another subscription")
+	assert(j.delivery.Event.ID != "", "deliver: event has no id")
 	if s.bus.lifecycle.runCtx.Err() != nil {
 		return abandonedOutcome(0, 0, ErrBusClosed, nil)
 	}
@@ -355,6 +373,7 @@ func (s *Subscription) deliver(j job) deliveryOutcome {
 	var lastFailure error
 	for {
 		attempt++
+		assert(attempt > 0, "deliver: attempt overflow")
 		if err := s.bus.lifecycle.runCtx.Err(); err != nil {
 			return abandonedOutcome(attempt-1, failures, ErrBusClosed, lastFailure)
 		}
