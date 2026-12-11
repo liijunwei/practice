@@ -400,7 +400,6 @@ type HandlerFunc func(ctx context.Context, delivery Delivery) error
 // 时间 / 运行时策略
 type Scheduled struct { ID ScheduleID; Delivery Delivery; DueAt time.Time }
 type Clock interface { Now() time.Time; NewTimer(time.Duration) Timer }
-type RuntimePolicy struct { Concurrency, BufferSize int; Backpressure BackpressurePolicy }
 
 // 事件值
 func (e Event) WithID(id string) Event
@@ -411,7 +410,6 @@ func (h Headers) With(name, value string) Headers
 func (h Headers) All() []Header
 
 // 订阅
-func WithRuntimePolicy(policy RuntimePolicy) SubscriptionOption
 func (s *Subscription) Pause()
 func (s *Subscription) Resume()
 func (s *Subscription) Unsubscribe()
@@ -463,7 +461,7 @@ event-bus-demo/
 ├── errors.go            # 错误类型
 ├── doc.go               # 包文档与架构说明
 ├── ARCHITECTURE.md      # 分层、数据流、状态清单、不变量
-├── *_test.go            # 68 个测试（含纯函数/调度器/计划/断言测试）+ 3 个 benchmark
+├── *_test.go            # 69 个测试（含纯函数/调度器/计划/断言测试）+ 3 个 benchmark
 └── examples/demo/       # 可运行 demo
 ```
 
@@ -480,14 +478,14 @@ make bench   # go test -run '^$' -bench . -benchmem
 覆盖点包括：通配符匹配、队列组均摊、按 Key 有序、pause/resume、unsubscribe、中间件顺序、
 重试成功/耗尽、永久错误、panic 隔离、两种背压、handler 超时、优雅关闭排空、强制关闭 + WAL 恢复、
 WAL 重开/压缩/损坏检测/torn tail/短写回滚/幂等 ack、请求响应与超时、去重、并发发布（race）、
-调用方事件所有权、注册表并发 churn、Delivery 语义、纯重试决策/延迟、可注入时钟、纯路由计划、waiter/settlement、不可变 Headers、WAL 编解码/fold、死信持久化、内部不变量断言、指标等。当前语句覆盖率约 81%。
+调用方事件所有权、注册表并发 churn、Delivery 语义、纯重试决策/延迟、可注入时钟、纯路由计划、waiter/settlement、不可变 Headers、WAL 编解码/fold、死信持久化、内部不变量断言、指标等。当前语句覆盖率约 83%。
 
 在 Apple M4 上的参考结果（仅代表本机）：
 
 ```text
-BenchmarkPublishNoSubscribers-10    53.5 ns/op    32 B/op    2 allocs/op
-BenchmarkPublishSubscribe-10        392.0 ns/op    88 B/op    6 allocs/op
-BenchmarkPublishSync-10             880.2 ns/op   424 B/op   11 allocs/op
+BenchmarkPublishNoSubscribers-10    53.1 ns/op    32 B/op    2 allocs/op
+BenchmarkPublishSubscribe-10        447.2 ns/op   120 B/op    8 allocs/op
+BenchmarkPublishSync-10             911.3 ns/op   456 B/op   13 allocs/op
 ```
 
 ---

@@ -200,28 +200,6 @@ func WithSubscriptionMiddleware(mw ...Middleware) SubscriptionOption {
 	return func(c *subscriptionConfig) { c.middleware = append(c.middleware, mw...) }
 }
 
-// RuntimePolicy groups the mechanism knobs of a subscription, separate from its
-// semantic options (topic, group, ordering, filter). It is a convenience value
-// for callers that want to keep execution policy in one place.
-type RuntimePolicy struct {
-	Concurrency  int
-	BufferSize   int
-	Backpressure BackpressurePolicy
-}
-
-// WithRuntimePolicy applies a RuntimePolicy. Semantic options remain the same.
-func WithRuntimePolicy(policy RuntimePolicy) SubscriptionOption {
-	return func(c *subscriptionConfig) {
-		if policy.Concurrency > 0 {
-			c.concurrency = policy.Concurrency
-		}
-		if policy.BufferSize > 0 {
-			c.bufferSize = policy.BufferSize
-		}
-		c.backpressure = policy.Backpressure
-	}
-}
-
 // WithBackpressure sets the policy used when the subscription queue is full.
 // BackpressureDrop is an explicit decision to lose the event, including for a
 // durable subscription whose WAL entry is then acknowledged.

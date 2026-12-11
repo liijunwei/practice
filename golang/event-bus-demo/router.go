@@ -83,17 +83,8 @@ func (s *routerState) withCursors(cursors map[string]uint64) *routerState {
 }
 
 func (s *routerState) has(id string) bool {
-	_, ok := s.registryByName(id)
+	_, ok := s.status[id]
 	return ok
-}
-
-func (s *routerState) registryByName(id string) (*Subscription, bool) {
-	for _, sub := range s.registry.subs {
-		if sub.spec.id == id {
-			return sub, true
-		}
-	}
-	return nil, false
 }
 
 func (s *routerState) isPaused(id string) bool {

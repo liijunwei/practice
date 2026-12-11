@@ -150,18 +150,6 @@ func TestEventValidateAndDecodeInto(t *testing.T) {
 	}
 }
 
-func TestRuntimePolicyOption(t *testing.T) {
-	cfg := defaultSubscriptionConfig()
-	WithRuntimePolicy(RuntimePolicy{
-		Concurrency:  3,
-		BufferSize:   9,
-		Backpressure: BackpressureDrop,
-	})(&cfg)
-	if cfg.concurrency != 3 || cfg.bufferSize != 9 || cfg.backpressure != BackpressureDrop {
-		t.Fatalf("runtime policy not applied: %+v", cfg)
-	}
-}
-
 func TestDecideRetry(t *testing.T) {
 	policy := RetryPolicy{
 		MaxAttempts:    3,

@@ -29,7 +29,6 @@ type ScheduleWait struct {
 
 type scheduledEntry struct {
 	scheduled Scheduled
-	seq       uint64
 	index     int
 	due       chan struct{}
 	canceled  chan struct{}
@@ -40,7 +39,7 @@ type scheduledHeap []*scheduledEntry
 func (h scheduledHeap) Len() int { return len(h) }
 func (h scheduledHeap) Less(i, j int) bool {
 	if h[i].scheduled.DueAt.Equal(h[j].scheduled.DueAt) {
-		return h[i].seq < h[j].seq
+		return h[i].scheduled.ID < h[j].scheduled.ID
 	}
 	return h[i].scheduled.DueAt.Before(h[j].scheduled.DueAt)
 }
@@ -110,7 +109,6 @@ func (s *scheduler) Schedule(delivery Delivery, dueAt time.Time) ScheduleWait {
 	id := s.nextID
 	entry := &scheduledEntry{
 		scheduled: Scheduled{ID: id, Delivery: delivery, DueAt: dueAt},
-		seq:       uint64(id),
 		due:       make(chan struct{}),
 		canceled:  make(chan struct{}),
 	}
