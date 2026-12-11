@@ -52,7 +52,7 @@ Bus.apply (edge)
 | `router.go` | `routerState`、`routePlan`、`buildPlan` |
 | `errors.go` | `FailureKind` / `Failure` / `KindOf` |
 | `assert.go` | 始终开启的内部不变量断言（`InvariantError`） |
-| `wal.go` 编解码 | `encodeWALRecord`、`decodeWAL`、`foldWAL` |
+| `wal.go` 编解码 | `put/ack/dead/undead/purge-dead` 封闭 sum type；`encodeWALRecord`、`decodeWAL`、`foldWAL` |
 | `store.go` 值操作 | `mergeTargets`、`withoutTarget`、`sortPending`、`sortDeadLetters` |
 
 ### 边沿（状态与副作用）
@@ -65,7 +65,7 @@ Bus.apply (edge)
 | `scheduler` | `Scheduled` 小顶堆、单 timer goroutine | mutex + channel |
 | `Clock` | 时间来源 | 接口注入 |
 | `waiterSet` | 同步发布的 waiter 注册表 | mutex |
-| `deadLetterService` | store-backed DLQ / memory fallback | store mutex / queue mutex |
+| `deadLetterService` | 单一 sink：store-backed 或 memory | store mutex / queue mutex |
 | `counters` | 总线/订阅指标 | atomic |
 | `FileStore` | pending/dead 索引、文件 offset | mutex |
 
@@ -98,7 +98,8 @@ Bus.apply (edge)
    - `InFlight` 在 apply 的 defer 中最后递减，归零表示所有边沿效果已完成。
 7. **工作日志只有一条。**
    - 当 Store 实现 `DeadLetterStore` 时，durable pending（`put`/`ack`）与 dead letter（`dead`/`undead`/`purge-dead`）共用同一个 WAL。
-   - 内存 DLQ 仅作为无 Store 或持久化失败时的 fallback。
+   - Store 支持 `DeadLetterStore` 时只用 store，否则只用内存 DLQ。
+   - 持久化死信失败时不静默 fallback；durable 条目保持 pending。
 
 ---
 
@@ -132,4 +133,4 @@ job{delivery: Delivery{...}, sub: sub, waiter: 42}
 - 路由提交需要一个短 `routerMu` critical section；过滤器仍在锁外。相比旧的无锁 route cache，这是用少量串行换单一状态值和可测试性。
 - 严格 per-key 顺序下，retry 会阻塞该分区等待 `Scheduled` due；非阻塞重试需要 per-key gate，属于下一阶段（如果愿意放松顺序）。
 - `Payload` 仍是 `any`：这是应用边界，durable 模式要求 JSON；`Decode`/`DecodeInto` 是显式适配。完全 schema 化需要 typed event families 或 codec 注册表，未在本轮展开。
-- `DeadLetterStore` 是可选能力；自定义 Store 不实现时退回内存 DLQ（容量有界，满了淘汰最旧）。
+- `DeadLetterStore` 是可选能力；自定义 Store 不实现时使用内存 DLQ（容量有界，满了淘汰最旧）；实现时只有 store sink，失败不 fallback。

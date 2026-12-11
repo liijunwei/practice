@@ -265,7 +265,7 @@ func TestWALCodecRoundTrip(t *testing.T) {
 		t.Fatalf("stored event: %v", err)
 	}
 
-	put := walRecord{Op: "put", Event: stored, Targets: []string{"a", "b"}}
+	put := putRecord{Event: stored, Targets: []string{"a", "b"}}
 	raw, err := encodeWALRecord(put)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
@@ -299,7 +299,7 @@ func TestWALCodecRoundTrip(t *testing.T) {
 		t.Fatalf("payload=%v err=%v", payload, err)
 	}
 
-	ack := walRecord{Op: "ack", ID: "evt-7", Target: "a"}
+	ack := ackRecord{ID: "evt-7", Target: "a"}
 	index = foldWAL([]walRecord{put, ack})
 	if got := index.pending["evt-7"].Targets; len(got) != 1 || got[0] != "b" {
 		t.Fatalf("targets after ack=%v", got)
@@ -326,8 +326,8 @@ func TestWALDeadLetters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stored letter: %v", err)
 	}
-	put := walRecord{Op: "put", Event: storedEvent, Targets: []string{"worker"}}
-	dead := walRecord{Op: "dead", Dead: storedLetter}
+	put := putRecord{Event: storedEvent, Targets: []string{"worker"}}
+	dead := deadRecord{Letter: storedLetter}
 
 	index := foldWAL([]walRecord{put, dead})
 	if len(index.dead) != 1 {
@@ -344,11 +344,11 @@ func TestWALDeadLetters(t *testing.T) {
 		t.Fatalf("pending=%d, want 1", len(index.pending))
 	}
 
-	index = foldWAL([]walRecord{put, dead, {Op: "undead", ID: "dl-1"}})
+	index = foldWAL([]walRecord{put, dead, undeadRecord{ID: "dl-1"}})
 	if len(index.dead) != 0 {
 		t.Fatalf("undead failed: %d", len(index.dead))
 	}
-	index = foldWAL([]walRecord{put, dead, {Op: "purge-dead"}})
+	index = foldWAL([]walRecord{put, dead, purgeDeadRecord{}})
 	if len(index.dead) != 0 {
 		t.Fatalf("purge-dead failed: %d", len(index.dead))
 	}
@@ -360,7 +360,7 @@ func TestDecodeWALTornTail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stored event: %v", err)
 	}
-	valid, err := encodeWALRecord(walRecord{Op: "put", Event: stored, Targets: []string{"a"}})
+	valid, err := encodeWALRecord(putRecord{Event: stored, Targets: []string{"a"}})
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestDecodeWALMissingNewline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stored event: %v", err)
 	}
-	line, err := encodeWALRecord(walRecord{Op: "put", Event: stored, Targets: []string{"a"}})
+	line, err := encodeWALRecord(putRecord{Event: stored, Targets: []string{"a"}})
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -413,4 +413,10 @@ func TestAssertPanicsInvariantError(t *testing.T) {
 	}()
 	assert(true, "this must not panic")
 	assert(false, "boom %d", 7)
+}
+
+func TestDecodeWALRejectsUnknownOp(t *testing.T) {
+	if _, err := decodeWAL([]byte("{\"op\":\"future\"}\n")); err == nil {
+		t.Fatal("expected unknown WAL op to be rejected")
+	}
 }

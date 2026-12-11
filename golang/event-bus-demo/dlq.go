@@ -23,12 +23,11 @@ type deadLetterQueue struct {
 	capacity int
 	items    []DeadLetter
 	dropped  uint64
-	onDead   func(DeadLetter)
 }
 
-func newDeadLetterQueue(capacity int, onDead func(DeadLetter)) *deadLetterQueue {
+func newDeadLetterQueue(capacity int) *deadLetterQueue {
 	assert(capacity > 0, "newDeadLetterQueue: capacity must be positive")
-	return &deadLetterQueue{capacity: capacity, onDead: onDead}
+	return &deadLetterQueue{capacity: capacity}
 }
 
 func (q *deadLetterQueue) add(dl DeadLetter) {
@@ -50,13 +49,6 @@ func (q *deadLetterQueue) add(dl DeadLetter) {
 	}
 	assert(len(q.items) <= q.capacity, "deadLetterQueue.add: queue exceeds capacity")
 	q.mu.Unlock()
-
-	if q.onDead != nil {
-		func() {
-			defer func() { _ = recover() }()
-			q.onDead(dl)
-		}()
-	}
 }
 
 func (q *deadLetterQueue) list() []DeadLetter {

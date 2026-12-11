@@ -25,8 +25,9 @@ type Store interface {
 }
 
 // DeadLetterStore is an optional Store capability. When the configured store
-// implements it, dead letters live in the same append-only log as durable
-// pending work instead of a separate in-memory queue.
+// implements it, it is the only dead-letter sink and dead letters live in the
+// same append-only log as durable pending work. There is no memory fallback on
+// write failure; the durable entry stays pending instead.
 type DeadLetterStore interface {
 	AppendDeadLetter(letter DeadLetter) error
 	PendingDeadLetters(ctx context.Context) ([]DeadLetter, error)

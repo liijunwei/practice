@@ -183,7 +183,13 @@ func (b *Bus) apply(s settlement) {
 		if letter.Time.IsZero() {
 			letter.Time = b.clock.Now()
 		}
-		b.deadLetters.add(letter)
+		if err := b.deadLetters.add(letter); err != nil {
+			// Single sink: do not fall back to a second store. Keep the durable
+			// entry pending by skipping the ack, so Recover can replay it.
+			b.log.Error("failed to persist dead letter; durable entry remains pending",
+				"event_id", letter.Event.ID, "error", err)
+			s.ackStore = false
+		}
 		result.Err = fmt.Errorf("dead-lettered after %d attempt(s): %w", s.attempts, s.err)
 
 	case statusAbandoned:

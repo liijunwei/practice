@@ -49,9 +49,9 @@ func WithStore(store Store) BusOption {
 	return func(c *busConfig) { c.store = store }
 }
 
-// WithDeadLetterCapacity bounds the in-memory dead-letter fallback. It applies
-// when no store implements DeadLetterStore, or when persistent dead-letter
-// writes fail. When full, the oldest entry is evicted.
+// WithDeadLetterCapacity bounds the in-memory dead-letter sink. It applies only
+// when the configured store does not implement DeadLetterStore. When full, the
+// oldest entry is evicted.
 func WithDeadLetterCapacity(capacity int) BusOption {
 	return func(c *busConfig) {
 		if capacity > 0 {
@@ -60,10 +60,10 @@ func WithDeadLetterCapacity(capacity int) BusOption {
 	}
 }
 
-// WithDeadLetterHandler registers a callback invoked for every dead letter,
-// whether it was persisted in a store or added to the memory fallback. The
-// callback runs on the delivering worker goroutine and must not block for long
-// or call Shutdown/Unsubscribe; panics in the callback are recovered.
+// WithDeadLetterHandler registers a callback invoked after a dead letter was
+// successfully added to the selected sink. The callback runs on the delivering
+// worker goroutine and must not block for long or call Shutdown/Unsubscribe;
+// panics in the callback are recovered.
 func WithDeadLetterHandler(fn func(DeadLetter)) BusOption {
 	return func(c *busConfig) { c.onDeadLetter = fn }
 }

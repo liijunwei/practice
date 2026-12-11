@@ -35,9 +35,12 @@
    - job 只携带数值 `waiter` id，不携带调用方的 mutex/channel。
    - `PublishSync` 用 waiter 注册表关联 outcome；不要再把 tracker 指针塞回 job。
 
-6. **死信与 durable pending 共用真相。**
+6. **WAL 是封闭 sum type；死信与 durable pending 共用一条日志。**
+   - 只允许 `put/ack/dead/undead/purge-dead`；每类记录只带自己的字段。
    - Store 实现 `DeadLetterStore` 时，WAL 同时记录 `put/ack/dead/undead/purge-dead`。
-   - 内存 DLQ 只作为无 Store 或显式 fallback；不要引入第三个死信 sink。
+   - Store 支持 `DeadLetterStore` 时只用 store；否则只用内存 DLQ。
+   - store 写失败不静默 fallback；durable 条目保持 pending，留给 Recover。
+   - 不引入第三个死信 sink。
    - 死信进入 DLQ 即视为已确认 durable 条目。
 
 7. **用户错误返回 error，内部不变量用 assert。**
@@ -61,7 +64,7 @@
 | `scheduler.go`, `clock.go` | 时间与 retry 调度 |
 | `subscription.go` | worker、队列、attempt 循环 |
 | `settle.go` | outcome/settlement/apply/waiter |
-| `deadletters.go`, `dlq.go` | 死信 disposition 与内存 fallback |
+| `deadletters.go`, `dlq.go` | 单一死信 sink 选择（store 或 memory） |
 | `store.go`, `wal.go` 文件部分 | durable pending / dead letter 持久化 |
 | `request.go` | Request/Reply 适配器，不属于核心路由 |
 
@@ -92,5 +95,5 @@
 
 - `Payload` 仍是 `any`；durable 场景推荐 `NewJSONEvent`，`Publish` 在路由/入队前预检 JSON。
 - 有序 retry 会等待 due，阻塞该分区；非阻塞 per-key gate 暂不做。
-- 死信在 Store 支持时持久化；内存 fallback 有界。
+- 死信在 Store 支持时持久化，否则使用有界内存 sink；持久化失败不 fallback。
 - Request/Reply 仍通过私有 `_reply.` topic；它是适配器，不要继续侵入核心。

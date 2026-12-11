@@ -107,16 +107,42 @@ func (stored *storedDeadLetter) toDeadLetter() DeadLetter {
 	return letter
 }
 
-// walRecord is one line in the append-only log.
-type walRecord struct {
-	Op      string            `json:"op"`
-	Event   *storedEvent      `json:"event,omitempty"`
-	Dead    *storedDeadLetter `json:"dead,omitempty"`
-	Targets []string          `json:"targets,omitempty"`
-	ID      string            `json:"id,omitempty"`
-	Target  string            `json:"target,omitempty"`
-	Time    time.Time         `json:"time,omitempty"`
+// walRecord is a closed sum type: exactly one of the record kinds exists for
+// each operation. Encoding and folding switch on the dynamic type, so invalid
+// field combinations are not representable.
+type walRecord interface {
+	walOp() string
 }
+
+type putRecord struct {
+	Event   *storedEvent
+	Targets []string
+}
+
+func (putRecord) walOp() string { return "put" }
+
+type ackRecord struct {
+	ID     string
+	Target string
+}
+
+func (ackRecord) walOp() string { return "ack" }
+
+type deadRecord struct {
+	Letter *storedDeadLetter
+}
+
+func (deadRecord) walOp() string { return "dead" }
+
+type undeadRecord struct {
+	ID string
+}
+
+func (undeadRecord) walOp() string { return "undead" }
+
+type purgeDeadRecord struct{}
+
+func (purgeDeadRecord) walOp() string { return "purge-dead" }
 
 // walState is the pure result of decoding a WAL byte slice.
 type walState struct {
@@ -148,8 +174,8 @@ func decodeWAL(data []byte) (walState, error) {
 		line++
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) > 0 {
-			var record walRecord
-			if err := json.Unmarshal(trimmed, &record); err != nil {
+			record, err := decodeWALRecord(trimmed)
+			if err != nil {
 				if !complete {
 					// A crash mid-append can leave a partial final record. Drop it
 					// and keep everything that was fully written before it.
@@ -166,6 +192,72 @@ func decodeWAL(data []byte) (walState, error) {
 		state.addNewline = true
 	}
 	return state, nil
+}
+
+// decodeWALRecord is the pure per-line decoder. Unknown ops are corruption,
+// not forward compatibility: the log is a closed set of facts.
+func decodeWALRecord(raw []byte) (walRecord, error) {
+	var header struct {
+		Op string `json:"op"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return nil, err
+	}
+	switch header.Op {
+	case "put":
+		var wire struct {
+			Event   *storedEvent `json:"event"`
+			Targets []string     `json:"targets"`
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			return nil, err
+		}
+		if wire.Event == nil || wire.Event.ID == "" {
+			return nil, errors.New("put record without an event id")
+		}
+		if len(wire.Targets) == 0 {
+			return nil, errors.New("put record without targets")
+		}
+		return putRecord{Event: wire.Event, Targets: wire.Targets}, nil
+	case "ack":
+		var wire struct {
+			ID     string `json:"id"`
+			Target string `json:"target"`
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			return nil, err
+		}
+		if wire.ID == "" || wire.Target == "" {
+			return nil, errors.New("ack record without id/target")
+		}
+		return ackRecord{ID: wire.ID, Target: wire.Target}, nil
+	case "dead":
+		var wire struct {
+			Dead *storedDeadLetter `json:"dead"`
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			return nil, err
+		}
+		if wire.Dead == nil || wire.Dead.ID == "" {
+			return nil, errors.New("dead record without a dead letter")
+		}
+		return deadRecord{Letter: wire.Dead}, nil
+	case "undead":
+		var wire struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			return nil, err
+		}
+		if wire.ID == "" {
+			return nil, errors.New("undead record without id")
+		}
+		return undeadRecord{ID: wire.ID}, nil
+	case "purge-dead":
+		return purgeDeadRecord{}, nil
+	default:
+		return nil, fmt.Errorf("unknown WAL op %q", header.Op)
+	}
 }
 
 // walIndex is the pure fold of the log: unfinished durable work and dead
@@ -193,46 +285,49 @@ func foldWAL(records []walRecord) walIndex {
 }
 
 func applyWALRecord(index *walIndex, record walRecord) {
-	switch record.Op {
-	case "put":
-		if record.Event == nil || record.Event.ID == "" {
+	switch typed := record.(type) {
+	case putRecord:
+		if typed.Event == nil || typed.Event.ID == "" {
 			return
 		}
-		event := record.Event.toEvent()
+		event := typed.Event.toEvent()
 		current, ok := index.pending[event.ID]
 		if !ok {
 			current = PendingRecord{Event: event}
 		}
-		current.Targets = mergeTargets(current.Targets, record.Targets)
+		current.Targets = mergeTargets(current.Targets, typed.Targets)
 		if len(current.Targets) == 0 {
 			delete(index.pending, event.ID)
 			return
 		}
 		index.pending[event.ID] = current
 
-	case "ack":
-		current, ok := index.pending[record.ID]
+	case ackRecord:
+		current, ok := index.pending[typed.ID]
 		if !ok {
 			return
 		}
-		current.Targets = withoutTarget(current.Targets, record.Target)
+		current.Targets = withoutTarget(current.Targets, typed.Target)
 		if len(current.Targets) == 0 {
-			delete(index.pending, record.ID)
+			delete(index.pending, typed.ID)
 			return
 		}
-		index.pending[record.ID] = current
+		index.pending[typed.ID] = current
 
-	case "dead":
-		if record.Dead == nil || record.Dead.ID == "" {
+	case deadRecord:
+		if typed.Letter == nil || typed.Letter.ID == "" {
 			return
 		}
-		index.dead[record.Dead.ID] = record.Dead.toDeadLetter()
+		index.dead[typed.Letter.ID] = typed.Letter.toDeadLetter()
 
-	case "undead":
-		delete(index.dead, record.ID)
+	case undeadRecord:
+		delete(index.dead, typed.ID)
 
-	case "purge-dead":
+	case purgeDeadRecord:
 		index.dead = make(map[string]DeadLetter)
+
+	default:
+		assert(false, "applyWALRecord: unknown record type %T", record)
 	}
 }
 
@@ -350,7 +445,7 @@ func (f *FileStore) Append(event Event, targets []string) error {
 	if f.closed || f.file == nil {
 		return ErrStoreClosed
 	}
-	if err := f.writeLocked(walRecord{Op: "put", Event: stored, Targets: normalized}); err != nil {
+	if err := f.writeLocked(putRecord{Event: stored, Targets: normalized}); err != nil {
 		return err
 	}
 	record, ok := f.pending[event.ID]
@@ -378,7 +473,7 @@ func (f *FileStore) Ack(eventID, target string) error {
 		// Nothing to acknowledge: avoid writing useless tombstones.
 		return nil
 	}
-	if err := f.writeLocked(walRecord{Op: "ack", ID: eventID, Target: target}); err != nil {
+	if err := f.writeLocked(ackRecord{ID: eventID, Target: target}); err != nil {
 		return err
 	}
 	record.Targets = withoutTarget(record.Targets, target)
@@ -391,26 +486,49 @@ func (f *FileStore) Ack(eventID, target string) error {
 	return nil
 }
 
-// encodeWALRecord is the pure encoder for one log line.
+// encodeWALRecord is the pure encoder for one log line. Each case writes only
+// the fields that belong to that operation.
 func encodeWALRecord(record walRecord) ([]byte, error) {
-	assert(record.Op != "", "encodeWALRecord: empty op")
-	switch record.Op {
-	case "put":
-		assert(record.Event != nil, "encodeWALRecord: put without event")
-		assert(record.Event.ID != "", "encodeWALRecord: put event has no id")
-		assert(len(record.Targets) > 0, "encodeWALRecord: put without targets")
-	case "ack":
-		assert(record.ID != "" && record.Target != "", "encodeWALRecord: ack without id/target")
-	case "dead":
-		assert(record.Dead != nil, "encodeWALRecord: dead without dead letter")
-		assert(record.Dead.ID != "", "encodeWALRecord: dead letter has no id")
-	case "undead":
-		assert(record.ID != "", "encodeWALRecord: undead without id")
-	case "purge-dead":
+	assert(record != nil, "encodeWALRecord: nil record")
+	var wire any
+	switch typed := record.(type) {
+	case putRecord:
+		assert(typed.Event != nil, "encodeWALRecord: put without event")
+		assert(typed.Event.ID != "", "encodeWALRecord: put event has no id")
+		assert(len(typed.Targets) > 0, "encodeWALRecord: put without targets")
+		wire = struct {
+			Op      string       `json:"op"`
+			Event   *storedEvent `json:"event"`
+			Targets []string     `json:"targets"`
+		}{Op: typed.walOp(), Event: typed.Event, Targets: typed.Targets}
+	case ackRecord:
+		assert(typed.ID != "" && typed.Target != "", "encodeWALRecord: ack without id/target")
+		wire = struct {
+			Op     string `json:"op"`
+			ID     string `json:"id"`
+			Target string `json:"target"`
+		}{Op: typed.walOp(), ID: typed.ID, Target: typed.Target}
+	case deadRecord:
+		assert(typed.Letter != nil, "encodeWALRecord: dead without dead letter")
+		assert(typed.Letter.ID != "", "encodeWALRecord: dead letter has no id")
+		wire = struct {
+			Op   string            `json:"op"`
+			Dead *storedDeadLetter `json:"dead"`
+		}{Op: typed.walOp(), Dead: typed.Letter}
+	case undeadRecord:
+		assert(typed.ID != "", "encodeWALRecord: undead without id")
+		wire = struct {
+			Op string `json:"op"`
+			ID string `json:"id"`
+		}{Op: typed.walOp(), ID: typed.ID}
+	case purgeDeadRecord:
+		wire = struct {
+			Op string `json:"op"`
+		}{Op: typed.walOp()}
 	default:
-		assert(false, "encodeWALRecord: unknown op %q", record.Op)
+		assert(false, "encodeWALRecord: unknown record type %T", record)
 	}
-	raw, err := json.Marshal(record)
+	raw, err := json.Marshal(wire)
 	if err != nil {
 		return nil, fmt.Errorf("eventbus: encode store record: %w", err)
 	}
@@ -431,7 +549,7 @@ func (f *FileStore) AppendDeadLetter(letter DeadLetter) error {
 	if f.closed || f.file == nil {
 		return ErrStoreClosed
 	}
-	if err := f.writeLocked(walRecord{Op: "dead", Dead: stored}); err != nil {
+	if err := f.writeLocked(deadRecord{Letter: stored}); err != nil {
 		return err
 	}
 	f.dead[letter.ID] = letter
@@ -471,7 +589,7 @@ func (f *FileStore) RemoveDeadLetter(id string) error {
 	if _, ok := f.dead[id]; !ok {
 		return nil
 	}
-	if err := f.writeLocked(walRecord{Op: "undead", ID: id}); err != nil {
+	if err := f.writeLocked(undeadRecord{ID: id}); err != nil {
 		return err
 	}
 	delete(f.dead, id)
@@ -489,7 +607,7 @@ func (f *FileStore) PurgeDeadLetters() (int, error) {
 	if count == 0 {
 		return 0, nil
 	}
-	if err := f.writeLocked(walRecord{Op: "purge-dead"}); err != nil {
+	if err := f.writeLocked(purgeDeadRecord{}); err != nil {
 		return 0, err
 	}
 	f.dead = make(map[string]DeadLetter)
@@ -506,7 +624,6 @@ func (f *FileStore) CountDeadLetters() int {
 func (f *FileStore) writeLocked(record walRecord) error {
 	assert(f.file != nil, "FileStore.writeLocked: nil file")
 	assert(f.offset >= 0, "FileStore.writeLocked: negative offset %d", f.offset)
-	record.Time = time.Now()
 	raw, err := encodeWALRecord(record)
 	if err != nil {
 		return err
@@ -588,8 +705,7 @@ func (f *FileStore) Compact() error {
 			cleanup()
 			return err
 		}
-		entry := walRecord{
-			Op:      "put",
+		entry := putRecord{
 			Event:   stored,
 			Targets: append([]string(nil), record.Targets...),
 		}
@@ -614,7 +730,7 @@ func (f *FileStore) Compact() error {
 			cleanup()
 			return err
 		}
-		raw, err := encodeWALRecord(walRecord{Op: "dead", Dead: stored})
+		raw, err := encodeWALRecord(deadRecord{Letter: stored})
 		if err != nil {
 			cleanup()
 			return err

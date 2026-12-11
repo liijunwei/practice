@@ -670,3 +670,38 @@ func TestDeadLettersUseStoreDisposition(t *testing.T) {
 		t.Fatalf("dead letter removal did not persist: %+v", letters)
 	}
 }
+
+type failingDeadLetterStore struct {
+	*MemoryStore
+}
+
+func (s *failingDeadLetterStore) AppendDeadLetter(DeadLetter) error {
+	return errors.New("dead-letter disk full")
+}
+
+func TestDeadLetterSinkFailureLeavesDurablePending(t *testing.T) {
+	store := &failingDeadLetterStore{MemoryStore: NewMemoryStore()}
+	bus := New(WithStore(store), WithDefaultRetry(NoRetry()))
+	t.Cleanup(func() { _ = bus.Close() })
+
+	if _, err := bus.Subscribe("dead.fail", func(_ context.Context, _ Delivery) error {
+		return Permanent(errors.New("poison"))
+	}, WithDurable("worker")); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+
+	event := NewEvent("dead.fail", "payload").WithID("evt-poison")
+	if _, err := bus.PublishSync(context.Background(), event); err == nil {
+		t.Fatal("expected dead-letter error")
+	}
+	if got := bus.DeadLetterCount(); got != 0 {
+		t.Fatalf("dead letters=%d, want 0 (single sink must not fall back)", got)
+	}
+	pending, err := store.Pending(context.Background())
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if len(pending) != 1 || pending[0].Event.ID != event.ID {
+		t.Fatalf("durable entry was not kept pending: %+v", pending)
+	}
+}

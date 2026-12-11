@@ -23,7 +23,7 @@ make bench        # 基准测试
 | 重试退避 | 指数退避 + 抖动 + 最大间隔；`Scheduled` 值 + 可注入 `Clock`；可配置哪些错误值得重试 |
 | 永久错误 | `Failure{Kind: FailurePermanent}`（`eventbus.Permanent`）立即进入死信，不再重试 |
 | panic 隔离 | handler panic 被 recover 成 `PanicError`，转死信，不影响其它订阅者与总线 |
-| 死信队列 | 重试耗尽的事件进入 DLQ，可查看、重放、清空；Store 支持时与 WAL 共用日志，否则退回有界内存队列 |
+| 死信队列 | 重试耗尽的事件进入 DLQ，可查看、重放、清空；Store 支持时与 WAL 共用日志，否则使用有界内存队列；写失败不静默 fallback |
 | Durable 订阅 | 发布时先写 WAL 再投递；每个 durable 目标单独 ack；进程崩溃后 `Recover` 重放 |
 | 优雅关闭 | 停止接收新事件，排空已入队事件；超时后取消 handler 的 context |
 | 背压显式化 | 队列满时可选择阻塞（默认）、丢弃（`ErrDropped`）或报错（`ErrBackpressure`） |
@@ -35,7 +35,7 @@ make bench        # 基准测试
 
 - 这是**进程内**总线，不是跨进程消息队列；跨进程请使用 NATS JetStream / Kafka / Redis Streams 等。
 - 语义是 **at-least-once**，不是 exactly-once；handler 需要幂等。
-- 当配置的 Store 实现 `DeadLetterStore` 时，死信与 durable pending 共用同一条 WAL，可跨重启保留；否则退回内存 DLQ（有界）。事件进入 DLQ 后 durable store 即视为已确认。
+- 当配置的 Store 实现 `DeadLetterStore` 时，死信与 durable pending 共用同一条 WAL，可跨重启保留；否则使用内存 DLQ（有界）。若持久化死信失败，不会静默切换内存，durable 条目保持 pending 交给 `Recover`。
 - 使用 durable 订阅时 payload 必须可 JSON 序列化；`Publish` 在路由/入队前预检，失败直接返回 error。推荐 `NewJSONEvent`。从 `FileStore` 恢复后 payload 是 `json.RawMessage`（`MemoryStore` 保留原值），请统一用 `eventbus.Decode[T]` 解码。
 - `Pause` 期间发布的事件不会补投；`Unsubscribe` 会放弃尚未投递的队列（durable 事件仍留在 WAL，可恢复）。
 - handler 必须尊重 `ctx` 取消，否则强制关闭可能一直等待；不要在 handler 内调用 `Shutdown` / `Unsubscribe`。
@@ -51,7 +51,8 @@ make bench        # 基准测试
 | 投递关系值 | `Delivery{Event, Attempt, SubscriptionID, SubscriptionName}` |
 | 路由快照 | `routerState`（registry + status + cursors）+ 纯 `buildPlan` |
 | 时间调度 | `Scheduled{ID,Delivery,DueAt}` + 可取消 scheduler + 可 stop `Timer` + 可注入 `Clock` |
-| 死信持久化 | `DeadLetterStore`（FileStore 与 durable pending 共用 WAL） |
+| 死信持久化 | `DeadLetterStore`（FileStore 与 durable pending 共用 WAL；失败不 fallback） |
+| WAL 记录 | `put/ack/dead/undead/purge-dead` 是封闭 sum type |
 | 主题通配符 | `orders.*`（一段）、`orders.#`（任意后缀） |
 | 队列组（竞争消费） | `WithQueueGroup("validators")` |
 | 按 Key 有序 + 并发 | `WithConcurrency(4)` + `WithOrdered(true)`（默认）+ `Event.WithKey` |
@@ -448,12 +449,12 @@ event-bus-demo/
 ├── bus.go               # 协调边沿：发布、Recover、Shutdown
 ├── request.go           # Request/Reply 适配器
 ├── lifecycle.go         # closed/publisher/worker 握手
-├── deadletters.go       # 死信 disposition（store-backed / memory fallback）
+├── deadletters.go       # 单一死信 sink 选择（store 或 memory）
 ├── subscription.go      # worker、重试循环、投递结果
 ├── settle.go            # deliveryOutcome → settlement → apply、waiters
 ├── wal.go               # WAL 编解码（纯）+ FileStore（边沿）
 ├── store.go             # Store / DeadLetterStore 接口、MemoryStore
-├── dlq.go               # 内存死信环形队列（fallback）
+├── dlq.go               # 无 Store 时使用的内存死信环形队列
 ├── dedupe.go            # TTL 去重缓存
 ├── options.go           # 配置项
 ├── middleware.go        # Handler / Middleware / Chain
@@ -461,7 +462,7 @@ event-bus-demo/
 ├── errors.go            # 错误类型
 ├── doc.go               # 包文档与架构说明
 ├── ARCHITECTURE.md      # 分层、数据流、状态清单、不变量
-├── *_test.go            # 69 个测试（含纯函数/调度器/计划/断言测试）+ 3 个 benchmark
+├── *_test.go            # 71 个测试（含纯函数/调度器/计划/断言测试）+ 3 个 benchmark
 └── examples/demo/       # 可运行 demo
 ```
 
@@ -483,9 +484,9 @@ WAL 重开/压缩/损坏检测/torn tail/短写回滚/幂等 ack、请求响应�
 在 Apple M4 上的参考结果（仅代表本机）：
 
 ```text
-BenchmarkPublishNoSubscribers-10    53.1 ns/op    32 B/op    2 allocs/op
-BenchmarkPublishSubscribe-10        447.2 ns/op   120 B/op    8 allocs/op
-BenchmarkPublishSync-10             911.3 ns/op   456 B/op   13 allocs/op
+BenchmarkPublishNoSubscribers-10    54.5 ns/op    32 B/op    2 allocs/op
+BenchmarkPublishSubscribe-10        436.7 ns/op   120 B/op    8 allocs/op
+BenchmarkPublishSync-10             956.5 ns/op   456 B/op   13 allocs/op
 ```
 
 ---
