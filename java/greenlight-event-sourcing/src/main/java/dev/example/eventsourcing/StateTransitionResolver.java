@@ -3,9 +3,9 @@ import dev.example.eventsourcing.exception.NoTransitionException;
 
 import java.util.Objects;
 
-public final class StateMachines {
+public final class StateTransitionResolver {
 
-    private StateMachines() {
+    private StateTransitionResolver() {
     }
 
     /**

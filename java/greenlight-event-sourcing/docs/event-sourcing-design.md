@@ -205,7 +205,7 @@ public final class DebitHold
 
 ## 4. 状态机
 
-`StateMachine<S>`、`Transition<S>`、`StateMachines.nextState(...)` 定义合法的状态迁移：
+`StateMachine<S>`、`Transition<S>`、`StateTransitionResolver.nextState(...)` 定义合法的状态迁移：
 
 ```java
 public interface StateMachine<S> {
@@ -225,7 +225,7 @@ CREATED --debit_hold.released--> RELEASED
 迁移列表定义在 `DebitHold.TRANSITIONS`。`DebitHold.apply` 先调用：
 
 ```java
-DebitHoldStatus next = StateMachines.nextState(this, event.eventType());
+DebitHoldStatus next = StateTransitionResolver.nextState(this, event.eventType());
 ```
 
 再处理事件。因此非法事件不会修改聚合状态，并会抛出 `NoTransitionException`。新增状态迁移的完整步骤见第 9 节。
@@ -443,7 +443,7 @@ public record AccountFrozen(long ctime) implements DomainEvent {
            DebitHoldExpired.EVENT_TYPE)
    ```
 
-5. **处理事件**：在 `DebitHold.apply(...)` 中增加事件分支；状态校验由已有的 `StateMachines.nextState(this, event.eventType())` 自动完成。如果事件没有对应迁移，会抛 `NoTransitionException`。
+5. **处理事件**：在 `DebitHold.apply(...)` 中增加事件分支；状态校验由已有的 `StateTransitionResolver.nextState(this, event.eventType())` 自动完成。如果事件没有对应迁移，会抛 `NoTransitionException`。
 6. **命令方法**：如果需要从业务代码触发，在 `DebitHold` 上新增方法，在方法中 `emit(...)`。参考现有的 `returnHold()`、`releaseHold()`。
 7. **测试**：现有 `DebitHoldTest` 展示如何验证合法迁移和非法迁移。
 

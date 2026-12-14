@@ -8,7 +8,7 @@ import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventEnvelope;
 import dev.example.eventsourcing.EventSourcedAggregate;
 import dev.example.eventsourcing.StateMachine;
-import dev.example.eventsourcing.StateMachines;
+import dev.example.eventsourcing.StateTransitionResolver;
 import dev.example.eventsourcing.Transition;
 
 import java.math.BigDecimal;
@@ -100,7 +100,7 @@ public final class DebitHold implements EventSourcedAggregate, StateMachine<Debi
 
     @Override
     public void apply(DomainEvent event, EventEnvelope envelope) {
-        DebitHoldStatus next = StateMachines.nextState(this, event.eventType());
+        DebitHoldStatus next = StateTransitionResolver.nextState(this, event.eventType());
         status = next;
         if (event instanceof DebitHoldCreated created) {
             accountId = created.accountId();

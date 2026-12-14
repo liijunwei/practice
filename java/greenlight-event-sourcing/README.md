@@ -175,7 +175,7 @@ command
 5. **事件处理**：在 `DebitHold.apply(...)` 中处理该事件。状态校验已经由下面这行统一完成：
 
    ```java
-   DebitHoldStatus next = StateMachines.nextState(this, event.eventType());
+   DebitHoldStatus next = StateTransitionResolver.nextState(this, event.eventType());
    ```
 
    如果没有声明对应的 `Transition`，会抛 `NoTransitionException`。
@@ -245,7 +245,7 @@ src/main/java/dev/example/
 │   ├── EventType / DomainEvent / EventEnvelope / EventRegistry
 │   ├── EventSourcedAggregate / AggregateState
 │   ├── EventStore / EventSourcedRepository
-│   ├── StateMachine / Transition / StateMachines
+│   ├── StateMachine / Transition / StateTransitionResolver
 │   ├── exception/                     # 事件溯源异常
 │   ├── jackson/                       # 事件 JSON 编解码
 │   ├── mybatis/                       # MyBatis 事件存储实现

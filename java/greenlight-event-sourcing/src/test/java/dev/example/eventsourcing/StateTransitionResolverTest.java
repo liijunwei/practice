@@ -8,7 +8,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-class StateMachinesTest {
+class StateTransitionResolverTest {
 
     private enum TestEventType implements EventType {
         OPEN("open", "Open"),
@@ -42,7 +42,7 @@ class StateMachinesTest {
                 new Transition<>("new", "open", OPEN),
                 new Transition<>("open", "closed", CLOSE)));
 
-        assertEquals("open", StateMachines.nextState(machine, OPEN));
+        assertEquals("open", StateTransitionResolver.nextState(machine, OPEN));
         assertEquals("new", machine.currentState());
     }
 
@@ -52,7 +52,7 @@ class StateMachinesTest {
                 new Transition<>("open", "closed", CLOSE)));
 
         NoTransitionException error = assertThrows(NoTransitionException.class,
-                () -> StateMachines.nextState(machine, CLOSE));
+                () -> StateTransitionResolver.nextState(machine, CLOSE));
         assertEquals("new", error.state());
         assertEquals(CLOSE, error.eventType());
     }
