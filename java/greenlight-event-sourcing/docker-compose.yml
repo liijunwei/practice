@@ -3,13 +3,13 @@ services:
     image: ${POSTGRES_IMAGE:-postgres:17}
     restart: unless-stopped
     environment:
-      POSTGRES_USER: greenlight
+      POSTGRES_USER: account
       POSTGRES_PASSWORD: "123"
-      POSTGRES_DB: greenlight
+      POSTGRES_DB: account_event_sourcing
     ports:
       - "55432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U greenlight -d greenlight"]
+      test: ["CMD-SHELL", "pg_isready -U account -d account_event_sourcing"]
       interval: 2s
       timeout: 3s
       retries: 15

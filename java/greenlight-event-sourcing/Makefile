@@ -1,4 +1,4 @@
-.PHONY: help test package run db-up db-down db-logs db-reset db-seed clean
+.PHONY: help test package run db-up db-down db-logs db-reset clean
 
 help: ## show available targets
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "\033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -24,9 +24,6 @@ db-logs: ## follow PostgreSQL logs
 db-reset: ## remove the database volume and start fresh
 	docker compose down -v
 	docker compose up -d
-
-db-seed: ## insert the example movies
-	docker compose exec -T postgres psql -U greenlight -d greenlight < scripts/seed.sql
 
 clean: ## remove Maven build output
 	mvn clean

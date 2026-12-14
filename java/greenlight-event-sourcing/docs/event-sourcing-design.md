@@ -1,105 +1,103 @@
 # Event Sourcing 设计说明
 
-本文说明 Java 版事件溯源部分的模型、事务边界和取舍。它对应 Go 项目的：
+这是一个围绕事件溯源的小型 Spring Boot 项目。它只保留三部分：
 
-```text
-internal/eventsourcing/
-├── event.go
-├── event_registry.go
-├── state_machine.go
-├── aggregate.go
-├── aggregate_loader.go / aggregate_saver.go
-├── event_store.go / repository.go
-├── eventstore/event_store.go
-├── eventstore/repository.go
-├── eventstore/transaction.go
-└── example/domain/...
-```
+- 可复用的事件溯源核心；
+- 一个账户 / 冻结（account / debit_hold）示例；
+- 暴露示例的最小 HTTP API。
 
-## 1. 目标与非目标
+数据库访问使用 MyBatis，事务使用 Spring 的 `@Transactional`，事件发布和消费使用 Spring 的 `ApplicationEventPublisher` / `@EventListener`。它不是 Go 版本接口的逐行翻译。
 
-目标：
+## 1. 目标
 
-- 领域事件不可变，事件流是聚合状态的唯一事实来源。
-- 聚合只通过一个 `apply` 方法改变状态，实时写入与历史重放共用该路径。
-- 事件按聚合流有序，版本连续，写入具有乐观并发保护。
-- 事件追加与读模型投影在同一个事务边界内。
-- 核心包不绑定 Spring，便于单元测试和替换基础设施。
+- 事件流是聚合状态的唯一事实来源。
+- 事件不可变，事件流按聚合有序，版本连续。
+- 实时命令和历史重放使用同一个 `apply` 方法。
+- 事件追加具有乐观并发保护。
+- 事件持久化和基于事件的读模型更新在同一个事务边界内。
+- 新增事件和状态迁移的位置明确、容易发现。
 
-非目标（原 Go 项目也没有）：
+不在当前项目范围内：
 
-- 全局事件订阅 / 事件总线 / outbox。
-- 快照、事件升级（upcasting）、事件归档。
-- 跨聚合的最终一致投影重建任务。
-- 事件的全局单调位置。
+- 全局事件订阅、事件总线、outbox；
+- 快照、事件升级（upcasting）、归档；
+- 跨聚合的异步最终一致投影；
+- 事件全局位置编号。
 
 ## 2. 核心模型
 
 ### 2.1 EventType 与 DomainEvent
 
-`EventType` 是持久化的稳定名称，而不是 Java 类名：
+`EventType` 是持久化的稳定名称，与 Java 类名解耦：
 
 ```java
 public record EventType(String value) { ... }
 ```
 
-`DomainEvent` 只描述领域事实，建议实现为 record：
+`DomainEvent` 只描述领域事实，实现类使用不可变 record：
 
 ```java
 public interface DomainEvent {
     EventType eventType();
 }
+```
 
+每个事件 record 自带静态 `EVENT_TYPE`：
+
+```java
 public record AccountCreated(BigDecimal initialBalance) implements AccountEvent {
     public static final EventType EVENT_TYPE = EventType.of("account.created");
-    @Override public EventType eventType() { return EVENT_TYPE; }
+
+    @Override
+    public EventType eventType() {
+        return EVENT_TYPE;
+    }
 }
 ```
 
-事件自身不携带 `version`、`createdAt` 这类基础设施元数据。和 Go 的 `BaseEvent` 相比，Java 将二者拆开：
-
-- **payload**：只包含领域字段，存入 `events.payload`。
-- **metadata**：`EventEnvelope` 持有，存入独立列。
-
-这样做的好处是事件可以保持纯粹且不可变，基础设施也能统一设置版本和时间；代价是 `apply` 需要同时接收 payload 和信封（例如 `updatedAt` 用事件发生时间）。
-
 ### 2.2 EventEnvelope
+
+领域事件和基础设施元数据分开：
 
 ```java
 public record EventEnvelope(
-    String aggregateType,
-    UUID aggregateId,
-    int version,          // 每个聚合从 1 开始递增
-    UUID parentId,        // 可选：导致此事件的另一个聚合
-    EventType eventType,
-    DomainEvent payload,
-    Instant createdAt) { ... }
+        String aggregateType,
+        UUID aggregateId,
+        int version,          // 每个聚合从 1 开始连续递增
+        UUID parentId,        // 可选：导致该事件的另一个聚合
+        EventType eventType,
+        DomainEvent payload,
+        Instant createdAt) { ... }
 ```
 
-构造时会校验 `eventType` 与 `payload.eventType()` 一致；版本必须为正。
+只有 `payload` 被序列化到 `events.payload`；`version`、`parent_id`、`created_at` 等由事件存储列保存。
 
-`parentId` 在 debit_hold 上指向账户，便于审计“这笔冻结由哪个账户的操作引起”。它只作为关联元数据；`DebitHoldCreated` 仍显式携带 `accountId`，保证事件自身可独立解释。
+构造信封时会校验 `eventType` 与 `payload.eventType()` 一致。`parentId` 用于审计上下文，例如 `debit_hold.created` 指向对应账户；领域事件本身仍携带业务字段。
 
-### 2.3 EventRegistry
+### 2.3 EventRegistry 与 JSON 编解码
 
-持久化事件用名称存储，因此读回时需要把名称解析成具体 Java 类型：
+事件以名称持久化，读回时需要把名称解析成 Java 类型。`EventRegistry` 是显式白名单：
 
 ```java
-EventRegistry registry = EventRegistry.builder()
-    .register(AccountCreated.EVENT_TYPE, AccountCreated.class)
-    .register(BalanceChanged.EVENT_TYPE, BalanceChanged.class)
-    .register(DebitHoldCreated.EVENT_TYPE, DebitHoldCreated.class)
-    // ...
-    .build();
+@Bean
+public EventRegistry eventRegistry() {
+    return EventRegistry.builder()
+            .register(AccountCreated.EVENT_TYPE, AccountCreated.class)
+            .register(BalanceChanged.EVENT_TYPE, BalanceChanged.class)
+            .register(DebitHoldCreated.EVENT_TYPE, DebitHoldCreated.class)
+            .register(DebitHoldReturned.EVENT_TYPE, DebitHoldReturned.class)
+            .register(DebitHoldReleased.EVENT_TYPE, DebitHoldReleased.class)
+            .build();
+}
 ```
 
-注册表是显式白名单：未注册的类型会以 `EventNotRegisteredException` 失败，而不是让 Jackson 任意实例化类。重复类型或重复类也会被拒绝。
+所有持久化事件都必须在这里注册。`ExampleEventRegistrationTest` 会遍历 `AccountEvent` 和 `DebitHoldEvent` 的 sealed 子类，检查是否都登记在注册表中，因此新增事件若漏掉注册步骤会直接导致测试失败。
 
-与 Go 的一个差异：Go 通过状态机的 `Transitions` 来构造注册表，而 `Account` 没有实现 `GetTransitions()`，导致其注册表为空；Java 直接注册领域事件类，使 `account` 也能从事件存储完整重放。
+`JacksonEventPayloadCodec` 负责把事件 payload 编解码为 JSON。它使用独立配置的 `ObjectMapper`，事件字段命名固定在事件基础设施中，不依赖 Web 层 Jackson 设置。
 
 ## 3. 聚合根
 
-`AggregateRoot` 是基类：
+`AggregateRoot` 提供：
 
 ```java
 public abstract class AggregateRoot {
@@ -121,43 +119,33 @@ public abstract class AggregateRoot {
 
 ### 3.1 emit
 
-`emit` 做四件事：
+`emit` 的过程：
 
-1. 以 `version + 1` 构造信封；
-2. 调用同一套 `apply(event, envelope)` 改变内存状态；
-3. 更新 `version`；
-4. 把信封放进 `pendingChanges`，等待仓储持久化。
+1. 用 `version + 1` 创建信封；
+2. 调用 `apply(event, envelope)` 修改内存状态；
+3. 更新版本；
+4. 把信封加入 `pendingChanges`。
 
-如果 `apply` 抛异常，版本和 pending 列表都不会改变。
+如果 `apply` 抛出异常，版本和 pending 列表都不会改变。
 
 ### 3.2 applyHistory
 
 重放时：
 
-- 先校验聚合 id、聚合类型与版本必须连续（不能跳过版本）；
+- 校验聚合 id、聚合类型和版本连续性；
 - 调用同一个 `apply`；
-- 只更新 `version`，不记录 pending change。
+- 只更新版本，不记录 pending change。
 
-这样不会出现“创建时一套逻辑、加载时另一套逻辑”的漂移问题。
-
-### 3.3 投影加载
-
-聚合可以从投影恢复，而不重放事件。例如 `Account.fromProjection(...)` 设置字段后调用 `restoreVersion(...)`。投影内容被信任为某个版本的完整状态；如果投影落后或损坏，下一次保存会因版本冲突失败，而不会覆盖事件流。
+这保证“实时创建/修改”和“历史重放”不会出现两套状态计算逻辑。
 
 ## 4. 状态机
 
-`StateMachine<S>`、`Transition<S>`、`StateMachines.nextState(...)` 对应 Go 的 `StateMachine` / `Transition` / `TransistOnEvent`：
+`StateMachine<S>`、`Transition<S>`、`StateMachines.nextState(...)` 定义合法的状态迁移：
 
 ```java
 public interface StateMachine<S> {
     S currentState();
     List<Transition<S>> transitions();
-}
-
-public final class StateMachines {
-    public static <S> S nextState(StateMachine<S> machine, EventType eventType) {
-        // 找到匹配当前状态和事件类型的 transition，否则 throw NoTransitionException
-    }
 }
 ```
 
@@ -169,13 +157,19 @@ CREATED --debit_hold.returned--> RETURNED
 CREATED --debit_hold.released--> RELEASED
 ```
 
-状态机被放在 `apply` 内执行，因此重放历史事件也会经过状态校验。非法状态转换不会改变聚合状态。
+迁移列表定义在 `DebitHold.TRANSITIONS`。`DebitHold.apply` 先调用：
 
-`Account` 没有状态机限制（和 Go 示例一致）：账户只允许创建和余额变动两类事件。
+```java
+DebitHoldStatus next = StateMachines.nextState(this, event.eventType());
+```
 
-## 5. 事件存储
+再处理事件。因此非法事件不会修改聚合状态，并会抛出 `NoTransitionException`。新增状态迁移的完整步骤见第 9 节。
 
-接口：
+`Account` 目前没有状态机；账户只允许创建和余额变动事件。如果以后需要状态，可以像 `DebitHold` 一样实现 `StateMachine<AccountStatus>`。
+
+## 5. 持久化
+
+### 5.1 EventStore 接口
 
 ```java
 public interface EventStore {
@@ -184,15 +178,20 @@ public interface EventStore {
 }
 ```
 
-约定：
+- `load` 按 `version` 升序返回，`fromVersion` 为包含式下界。
+- `append` 只接受同一聚合的事件，版本必须从当前最大版本的下一个开始并连续递增。
+- 写入具有原子性；版本冲突抛出 `EventVersionConflictException`。
 
-- `load` 的结果按 `version` 升序，`fromVersion` 为包含式下界（`version >= fromVersion`）。
-- `append` 只接受同一个聚合的事件，且版本必须连续。
-- 任一事件写入失败，整批都不得生效。
+### 5.2 MyBatis 事件存储
 
-### 5.1 PostgreSQL 实现
+核心实现是 `MyBatisEventStore`：
 
-表结构（`V1__event_sourcing.sql`）：
+- `EventMapper.findByAggregateId` 读取事件流；
+- `EventMapper.selectCurrentVersion` 读取当前最大版本；
+- `EventMapper.insert` 写入事件；
+- SQL 在 `src/main/resources/mapper/eventsourcing/EventMapper.xml`。
+
+表结构：
 
 ```sql
 CREATE TABLE events (
@@ -207,140 +206,205 @@ CREATE TABLE events (
 );
 ```
 
-`JdbcEventStore.append` 在一个事务里先读取当前最大版本，确认待写入批次从 `max + 1` 开始且内部连续（防止直接调用存储时写出空洞），再逐条 `INSERT`；捕获唯一键冲突（Spring `DuplicateKeyException`）并转换成 `EventVersionConflictException`。主键 `(aggregate_id, version)` 仍然是并发保护的最终来源，不依赖额外锁。
+`append` 先读取当前最大版本，确认待写入版本从 `max + 1` 开始且连续；然后逐条插入。在并发写入时，主键 `(aggregate_id, version)` 和唯一键冲突提供最终的乐观并发保护。
 
-`load` 用 `payload::text` 取 JSON，经 `JacksonEventPayloadCodec` 用注册表还原成事件类；`version`、`created_at`、`parent_id` 等从列中恢复。
+`MyBatisEventStore.append` 自身也标注了 `@Transactional`，保证直接调用事件存储时整批 INSERT 仍然是原子的。但“事件发布 + 投影更新”的原子性依赖外层事务，因此仓储的 `save` 方法同样标注 `@Transactional`；应用服务在跨聚合命令上再提供一个更大的事务边界。
 
-### 5.2 内存实现
+MyBatis 映射行模型（`EventRow`、`AccountRow`）使用显式 XML result map，UUID 列以字符串形式穿过 JDBC 边界，时间使用 `OffsetDateTime`，避免依赖隐式类型转换。
 
-`InMemoryEventStore` 使用 `Map<UUID, List<EventEnvelope>>` 并在追加时执行同样的版本连续性校验。它主要服务于：
+### 5.3 InMemoryEventStore
 
-- 核心单元测试；
-- 不启动数据库时验证聚合行为。
+`InMemoryEventStore` 提供相同语义的内存实现，用于核心单元测试。它验证版本连续性和冲突，不需要数据库。
 
-### 5.3 全局位置
+## 6. Spring 事务和事件
 
-Go 版本没有全局事件位置，本移植也没有添加。当前仓储只按聚合加载。若后续需要订阅或重建投影，可以在 `events` 表加一个 `BIGSERIAL` 位置列，并新增按位置读取的接口；这不会影响现有聚合流的语义。
+### 6.1 事务
 
-## 6. 仓储与事务
+事务由 Spring 管理：
 
-`AggregateRepository<A>` 保存时执行：
+- `AccountService` 的命令方法使用 `@Transactional`；
+- `AccountRepository.save` 和 `DebitHoldRepository.save` 也标注 `@Transactional`，保证即使脱离应用服务直接调用仓储，事件写入和监听器更新仍然在同一事务中；
+- `EventSourcedRepository.save` 本身不管理事务，文档和示例要求它必须在事务中调用。
+
+没有自定义 `TransactionRunner`，也没有 `AggregateLoader` / `AggregateSaver`。事件的持久化由 `EventStore` 完成，读模型更新由 Spring 事件监听器完成。
+
+### 6.2 事件发布
+
+`EventSourcedRepository.save`：
 
 ```java
-List<EventEnvelope> changes = aggregate.pendingChanges();
-if (changes.isEmpty()) return;
-
-transactions.inTransaction(() -> {
-    eventStore.append(aggregate.aggregateType(), changes);
-    if (saver != null) {
-        saver.save(aggregate);
-    }
-    return null;
-});
-
-transactions.afterCommit(aggregate::markChangesCommitted);
+eventStore.append(aggregate.aggregateType(), changes);
+for (EventEnvelope change : changes) {
+    eventPublisher.publishEvent(change);
+}
+aggregate.markChangesCommitted();
 ```
 
-`TransactionRunner` 是宿主事务的端口：
+`ApplicationEventPublisher` 是 Spring 的标准事件发布器。每个持久化成功的事件信封都会作为一个 Spring 事件发布。
 
-- `inTransaction` 执行工作；
-- `afterCommit` 在最终事务提交后执行清理。
+`AccountProjection` 的监听方法：
 
-Spring 适配器 `SpringTransactionRunner` 使用 `TransactionTemplate`，传播行为为 `REQUIRED`，所以多层 `save` 会加入外层服务事务。`afterCommit` 注册 `TransactionSynchronization`；若最终回滚，pending changes 不会被清空，调用方可以检查或重试。注意，事件冲突后的聚合已经处于新版本，正确恢复方式是重新加载聚合，而不是简单重试旧对象。
+```java
+@EventListener
+public void on(EventEnvelope event) {
+    if (!Account.TYPE.equals(event.aggregateType())) {
+        return;
+    }
+    // 处理 account.created / account.balance_changed
+}
+```
 
-这一设计修复了 Go 实现中的两个细节：
+默认的 Spring 事件分发是同步的，所以监听器在发布者所在线程和同一事务中执行。监听器更新 `accounts` 投影：
 
-1. Go 保存后没有清空 `uncommittedEvents`，对象无法再次安全保存；
-2. Go 的 `Transaction(ctx, ...)` 对嵌套调用使用 pgx 的 savepoint 语义，Java 版则通过 Spring 的 `REQUIRED` 传播直接加入外层事务；两者都保证同一事务边界，但 Java 版额外把聚合 pending changes 的清理挂到最终 commit 上。
+- 监听器正常完成：事件和投影在同一个事务提交；
+- 监听器抛异常：事务回滚，事件记录不会保留。
 
-### 6.1 加载路径
+如果某个扩展需要事务提交后再执行（例如发送外部通知），应使用：
 
-`AggregateRepository.load(id)`：
+```java
+@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+```
 
-- 配置了 `AggregateLoader`：直接从投影加载；
-- 否则：`eventStore.load(id, 0)` 并按版本重放；
-- 没有任何事件：`AggregateNotFoundException`。
+这种 AFTER_COMMIT 监听器属于另一个一致性语义：它不在原事务中，读模型更新也可能与事件提交存在短暂窗口。需要强一致读模型时继续使用同步 `@EventListener`。
 
-`loadFromEventStore(id)` 始终重放，用于验证投影或重建读模型。账户使用投影加载，debit_hold 没有投影，因此总是重放。
+`EventStore` 始终是事实来源；Spring 事件只是进程内通知机制，不能替代事件流的持久化。
 
-### 6.2 投影失败
+### 6.3 pending changes 的清理
 
-如果事件写入成功但投影更新失败，异常会令整个事务回滚，事件也不会保留；下一次事务会从一致状态重新开始。这要求投影更新使用同一个数据源并参与同一事务，示例中的 `AccountProjection` 正是如此。
+`EventSourcedRepository.save` 在事件写入和同步监听器都成功返回后调用 `aggregate.markChangesCommitted()`。如果事件写入失败或同步监听器抛出异常，pending changes 会保留。
 
-## 7. 示例：账户与冻结
+聚合实例应视为一次用例/请求内的对象，不要在事务回滚后继续依赖它的内存状态。
 
-### 7.1 账户
+## 7. 示例：Account 和 DebitHold
 
-`Account` 事件：
+### 7.1 Account
+
+账户事件：
 
 - `account.created`：初始余额；
-- `account.balance_changed`：`available_delta` 与 `pending_delta`（`balance = available + pending`）。
+- `account.balance_changed`：`available_delta` 和 `pending_delta`。
 
-`AccountProjection` 对应 `accounts` 表，既是 loader 也是 saver。`loadForUpdate` 使用 `SELECT ... FOR UPDATE`，供跨聚合操作锁定行。
+账户的读取路径：
 
-### 7.2 debit_hold
+- 命令侧 `AccountRepository.load` 总是从事件流重放；
+- 查询侧 `AccountProjection.findById` 从 `accounts` 读模型读取；
+- 创建账户后，事件监听器同步插入 `accounts` 行，所以同一用例可以立即查询到投影。
+
+`AccountProjection` 同时提供 `lock(accountId)`，执行 `SELECT ... FOR UPDATE`，为跨聚合命令锁定账户读模型行。
+
+### 7.2 DebitHold
 
 `DebitHold` 事件：
 
-- `debit_hold.created`：`account_id` 与 `amount`，同时把 `parent_id` 设为账户 id；
-- `debit_hold.returned` / `debit_hold.released`：释放路径，示例服务里暂未暴露 HTTP 命令。
+- `debit_hold.created`：`account_id`、`amount`，并把 `parent_id` 设为账户 id；
+- `debit_hold.returned`：冻结返回；
+- `debit_hold.released`：冻结释放。
 
-没有投影，读取时重放。
+`DebitHold` 没有投影表，读取时重放事件流。
 
-### 7.3 跨聚合事务
+### 7.3 跨聚合命令
 
-`EventsourcingExampleService.createDebitHold`：
+`AccountService.createDebitHold` 在一个 `@Transactional` 方法中执行：
 
 ```text
 transaction
-  1. account = accounts.loadLocked(accountId)  // SELECT ... FOR UPDATE
-  2. if account.available < amount -> throw NotEnoughBalanceException
-  3. hold = DebitHold.create(...)
-     debitHolds.save(hold)                     // INSERT debit_hold.created
-  4. account.moveAvailableToPending(amount)
-     accounts.save(account)                    // INSERT account.balance_changed + upsert projection
+  1. accountProjection.lock(accountId)           // SELECT ... FOR UPDATE
+  2. account = accountRepository.load(accountId)  // 重放 account 事件
+  3. 检查 available >= amount
+  4. hold = DebitHold.create(...)
+     debitHoldRepository.save(hold)               // 写入 debit_hold.created
+  5. account.moveAvailableToPending(amount)
+     accountRepository.save(account)              // 写入 account.balance_changed
+  6. AccountProjection 监听器更新 accounts 表
 commit
-  afterCommit: 清理两个聚合的 pending changes
 ```
 
-行锁使同一账户的余额变更串行化；事件存储的版本唯一约束提供第二层并发保护。任何一步失败都会回滚事件和投影，不会出现“冻结已写入但余额未扣减”的半状态。
+如果第 3 步失败，抛出 `NotEnoughBalanceException`；如果任何写入失败，整个事务回滚，不会留下“冻结存在但余额未变”的半状态。
 
-与 Go 版本相比，余额判断修正为 `available < amount`，因此余额恰好等于扣款金额时可以成功。
+## 8. MyBatis 分层
 
-## 8. 新增一个聚合的步骤
-
-1. 定义事件 record，实现 `DomainEvent`，并声明 `EventType`。
-2. 在 `EventRegistry` 中注册每个事件类型。
-3. 编写聚合子类，实现 `aggregateType()` 与 `apply(...)`；必要时实现 `StateMachine`。
-4. 提供创建方法和 `rehydrate` 工厂方法。
-5. 创建 `AggregateRepository`，选择是否提供 `AggregateLoader` / `AggregateSaver`。
-6. 如果使用投影，在同一事务里更新投影；为并发修改考虑行锁。
-7. 需要 HTTP 时，把应用服务订单边界包在 `TransactionRunner.inTransaction` 中。
-8. 在 `V*__*.sql` 里增加事件流之外的表（如果该聚合有投影），并在注册表里补上事件。
-
-## 9. 与 Go 实现的对应表
-
-| Go | Java |
+| 位置 | 职责 |
 | --- | --- |
-| `Event` / `BaseEvent` | `DomainEvent` + `EventEnvelope` |
-| `EventType` / `EventRegistry` | `EventType` / `EventRegistry`（显式类注册） |
-| `Aggregate` / `BaseAggregate` | `AggregateRoot` |
-| `StateMachine` / `Transition` / `TransistOnEvent` | `StateMachine<S>` / `Transition<S>` / `StateMachines.nextState` |
-| `EventStore[T Aggregate]` | `EventStore` |
-| `eventstore.EventStore` | `JdbcEventStore` |
-| `AggregateRepository` | `AggregateRepository<A>` |
-| `AggregateLoader` / `AggregateSaver` | 同名接口（`Optional` + 泛型） |
-| `eventstore.Transaction(ctx, ...)` | `TransactionRunner` / `SpringTransactionRunner` |
-| `EventModel` / `buildEventModel` | `EventEnvelope` + `JacksonEventPayloadCodec` |
-| `NewAggregateRepository` 中 `name: "events"` 的建表 | Flyway `V1__event_sourcing.sql` |
-| `eventstore.GetTx / WithTx` | Spring 事务同步，不再需要手工 context 传 tx |
-| account / debit_hold 示例 | 同名领域，挂载在 `/api/**` |
+| `eventsourcing/mybatis/EventMapper.java` | 事件表 CRUD 的 MyBatis 接口 |
+| `resources/mapper/eventsourcing/EventMapper.xml` | 事件表 SQL |
+| `eventsourcing/mybatis/MyBatisEventStore.java` | 实现 EventStore，处理版本校验与编解码 |
+| `account/persistence/AccountMapper.java` | 账户投影表 MyBatis 接口 |
+| `resources/mapper/account/AccountMapper.xml` | 账户投影 SQL，包括 `FOR UPDATE` 和余额增量更新 |
+| `account/AccountProjection.java` | 监听事件并调用 AccountMapper |
+| `account/AccountView.java` | 读模型 DTO |
 
-## 10. 当前边界与后续工作
+MyBatis 只负责数据库映射；事件注册、版本规则和聚合行为仍留在事件溯源核心中。
 
-- 没有快照：没有投影的聚合每次加载都会重放完整事件流；长生命周期的流需要快照策略。
-- 没有全局事件订阅：若需要异步读模型、通知或集成，应增加全局位置和投递机制。
-- 没有事件版本升级策略：事件 schema 变更需要保持向后兼容或引入 upcasting。
-- 每个事件没有单独的事件 id：流由 `(aggregateId, version)` 唯一确定；若跨系统集成需要全局事件 id，可在信封中增加。
-- 投影重建工具尚未提供；但 `loadFromEventStore` 已能绕过投影重放，为后续构建重建任务保留了路径。
-- 账号余额示例使用 `BigDecimal` 和 PostgreSQL `NUMERIC`，没有做货币舍入策略；真实金融场景需要明确精度与舍入规则。
+## 9. 扩展指南：新增事件、状态迁移和聚合
+
+### 9.1 新增 account 事件
+
+1. 在 `src/main/java/dev/example/account/` 中新增 record，实现 `AccountEvent`，包含 `EVENT_TYPE` 和 `eventType()`。
+2. 把新类加入 `AccountEvent.java` 的 `permits` 列表。
+3. 在 `EventSourcingConfiguration.eventRegistry()` 中注册新的 `EventType` 和类。
+4. 在 `Account.apply(DomainEvent, EventEnvelope)` 中处理事件并修改状态。
+5. 在 `Account` 中增加命令方法，用 `emit(...)` 发出该事件。
+6. 如果它改变 `accounts` 读模型，在 `AccountProjection.on(...)` 中增加相应分支。
+7. 添加测试。`ExampleEventRegistrationTest` 会检查 sealed 子类是否已注册。
+
+示例：
+
+```java
+public record AccountFrozen(Instant frozenAt) implements AccountEvent {
+    public static final EventType EVENT_TYPE = EventType.of("account.frozen");
+
+    @Override
+    public EventType eventType() {
+        return EVENT_TYPE;
+    }
+}
+```
+
+### 9.2 新增 debit_hold 事件和状态迁移
+
+状态迁移只有一个定义位置：`DebitHold.TRANSITIONS`；事件处理位置是 `DebitHold.apply`。
+
+完整步骤如下：
+
+1. **新状态**：在 `DebitHoldStatus` 中增加枚举值，例如 `EXPIRED`。
+2. **新事件**：在 `src/main/java/dev/example/account/debithold/` 新增 record，实现 `DebitHoldEvent`，加入 `DebitHoldEvent.java` 的 `permits` 列表，并声明 `EVENT_TYPE`。
+3. **注册事件**：在 `EventSourcingConfiguration.eventRegistry()` 中注册。
+4. **声明迁移**：在 `DebitHold.TRANSITIONS` 中添加边：
+
+   ```java
+   new Transition<>(
+           DebitHoldStatus.CREATED,
+           DebitHoldStatus.EXPIRED,
+           DebitHoldExpired.EVENT_TYPE)
+   ```
+
+5. **处理事件**：在 `DebitHold.apply(...)` 中增加事件分支；状态校验由已有的 `StateMachines.nextState(this, event.eventType())` 自动完成。如果事件没有对应迁移，会抛 `NoTransitionException`。
+6. **命令方法**：如果需要从业务代码触发，在 `DebitHold` 上新增方法，在方法中 `emit(...)`。参考现有的 `returnHold()`、`releaseHold()`。
+7. **测试**：现有 `DebitHoldTest` 展示如何验证合法迁移和非法迁移。
+
+### 9.3 新增一个聚合
+
+1. 定义事件 record，并放入该聚合的 sealed event interface。
+2. 在 `EventSourcingConfiguration.eventRegistry()` 注册事件。
+3. 编写聚合类，继承 `AggregateRoot`，实现 `aggregateType()` 和 `apply(...)`；需要状态约束时实现 `StateMachine`。
+4. 提供创建方法（如 `open(...)`）和用于重放的工厂方法（如 `rehydrate(...)`）。
+5. 创建仓储，包装 `EventSourcedRepository<A>`；保存方法加 `@Transactional`。
+6. 如果需要读模型，创建投影监听器（`@EventListener` 或 `@TransactionalEventListener`），并用 MyBatis 更新对应表。
+7. 如果需要新的数据库表，在 `src/main/resources/db/migration/` 增加 Flyway 迁移。
+8. 添加注册完整性测试和领域/集成测试。
+
+### 9.4 新增投影/副作用监听器
+
+- 需要与事件提交强一致的读模型：使用 `@EventListener`，并在同一事务中通过 MyBatis 更新投影。
+- 需要在事务提交后执行的外部通知或日志：使用 `@TransactionalEventListener(phase = AFTER_COMMIT)`。
+- 监听器应通过 `aggregateType()` 或 payload 类型过滤自己关心的事件；当前 `AccountProjection` 就是示例。
+
+## 10. 设计取舍和后续方向
+
+- **没有快照**：当前每次命令都重放完整事件流。事件流变长后可增加快照。
+- **没有全局位置和订阅**：当前仅按聚合加载事件。若需要异步投影或集成，可在 `events` 表增加全局位置列并扩展 EventStore。
+- **没有事件 ID**：流位置由 `(aggregateId, version)` 确定。
+- **没有事件升级机制**：新增字段应保持 Jackson 反序列化兼容，或后续引入 upcasting。
+- **没有异步投影**：当前投影在事务内同步更新，读模型强一致；这换来了更简单的失败语义。
+- **事件注册是显式的**：宁愿多写一行注册，也避免从持久化名称反射任意类；`ExampleEventRegistrationTest` 提供一层完整性检查。
+- **MyBatis 行模型显式映射**：SQL 和 UUID/时间/金额转换都在 mapper XML 中清晰可见。

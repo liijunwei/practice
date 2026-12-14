@@ -1,13 +1,7 @@
-export GREENLIGHT_PORT=4000
-export GREENLIGHT_DB_URL="jdbc:postgresql://localhost:55432/greenlight"
-export GREENLIGHT_DB_USERNAME=greenlight
-export GREENLIGHT_DB_PASSWORD=123
+export SERVER_PORT=4000
+export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:55432/account_event_sourcing"
+export SPRING_DATASOURCE_USERNAME=account
+export SPRING_DATASOURCE_PASSWORD=123
 
-# Activation tokens are returned in the registration response while mail is
-# disabled. To send real emails, enable the SMTP mailer and configure it:
-# export GREENLIGHT_MAIL_ENABLED=true
-# export GREENLIGHT_MAIL_SENDER=greenlight-admin@example.com
-# export GREENLIGHT_SMTP_HOST=...
-# export GREENLIGHT_SMTP_PORT=2525
-# export GREENLIGHT_SMTP_USERNAME=...
-# export GREENLIGHT_SMTP_PASSWORD=...
+# docker compose can use a local PostgreSQL image when 17 is not available:
+# export POSTGRES_IMAGE=postgres:15

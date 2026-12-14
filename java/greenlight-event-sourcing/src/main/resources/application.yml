@@ -1,25 +1,20 @@
 server:
-  port: ${GREENLIGHT_PORT:4000}
+  port: ${SERVER_PORT:4000}
 
 spring:
   application:
-    name: greenlight-api
+    name: account-event-sourcing
   datasource:
-    url: ${GREENLIGHT_DB_URL:jdbc:postgresql://localhost:55432/greenlight}
-    username: ${GREENLIGHT_DB_USERNAME:greenlight}
-    password: ${GREENLIGHT_DB_PASSWORD:123}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:55432/account_event_sourcing}
+    username: ${SPRING_DATASOURCE_USERNAME:account}
+    password: ${SPRING_DATASOURCE_PASSWORD:123}
     hikari:
-      maximum-pool-size: ${GREENLIGHT_DB_MAX_OPEN_CONNS:25}
-      minimum-idle: ${GREENLIGHT_DB_MIN_IDLE_CONNS:5}
+      maximum-pool-size: 25
+      minimum-idle: 5
       connection-timeout: 5000
   flyway:
     enabled: true
     locations: classpath:db/migration
-  mail:
-    host: ${GREENLIGHT_SMTP_HOST:sandbox.smtp.mailtrap.io}
-    port: ${GREENLIGHT_SMTP_PORT:2525}
-    username: ${GREENLIGHT_SMTP_USERNAME:}
-    password: ${GREENLIGHT_SMTP_PASSWORD:}
   jackson:
     property-naming-strategy: SNAKE_CASE
     serialization:
@@ -27,16 +22,7 @@ spring:
     generator:
       write-bigdecimal-as-plain: true
 
-greenlight:
-  environment: ${GREENLIGHT_ENV:development}
-  version: 1.0.0
-  debug: ${GREENLIGHT_DEBUG:false}
-  limiter:
-    enabled: ${GREENLIGHT_LIMITER_ENABLED:true}
-    rps: ${GREENLIGHT_LIMITER_RPS:2}
-    burst: ${GREENLIGHT_LIMITER_BURST:4}
-  cors:
-    trusted-origins: ${GREENLIGHT_CORS_TRUSTED_ORIGINS:http://localhost:9000,http://localhost:9001}
-  mail:
-    enabled: ${GREENLIGHT_MAIL_ENABLED:false}
-    sender: ${GREENLIGHT_MAIL_SENDER:greenlight-admin@example.com}
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="dev.example.eventsourcing.mybatis.EventMapper">
+
+    <resultMap id="eventRowMap" type="dev.example.eventsourcing.mybatis.EventRow">
+        <constructor>
+            <arg column="aggregate_type" javaType="java.lang.String"/>
+            <arg column="aggregate_id" javaType="java.lang.String"/>
+            <arg column="version" javaType="int"/>
+            <arg column="parent_id" javaType="java.lang.String"/>
+            <arg column="event_type" javaType="java.lang.String"/>
+            <arg column="payload" javaType="java.lang.String"/>
+            <arg column="created_at" javaType="java.time.OffsetDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findByAggregateId" resultMap="eventRowMap">
+        SELECT aggregate_type,
+               aggregate_id::text AS aggregate_id,
+               version,
+               parent_id::text AS parent_id,
+               event_type,
+               payload::text AS payload,
+               created_at
+        FROM events
+        WHERE aggregate_id = CAST(#{aggregateId} AS uuid)
+          AND version &gt;= #{fromVersion}
+        ORDER BY version ASC
+    </select>
+
+    <select id="selectCurrentVersion" resultType="int">
+        SELECT COALESCE(MAX(version), 0)
+        FROM events
+        WHERE aggregate_id = CAST(#{aggregateId} AS uuid)
+    </select>
+
+    <insert id="insert">
+        INSERT INTO events (aggregate_type, aggregate_id, version, parent_id,
+                            event_type, payload, created_at)
+        VALUES (#{aggregateType},
+                CAST(#{aggregateId} AS uuid),
+                #{version},
+                <choose>
+                    <when test="parentId != null">CAST(#{parentId} AS uuid)</when>
+                    <otherwise>NULL</otherwise>
+                </choose>,
+                #{eventType},
+                CAST(#{payload} AS jsonb),
+                #{createdAt})
+    </insert>
+
+</mapper>
