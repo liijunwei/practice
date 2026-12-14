@@ -103,6 +103,7 @@ command
 - `events` 表是事实来源，`accounts` 表只是由事件投影出来的读模型。
 - `(aggregate_id, version)` 是事件表主键，也是乐观并发控制；版本冲突时不会重复写入。
 - 聚合的实时创建/修改与历史重放走同一个 `apply(...)`。
+- 聚合实现 `EventSourcedAggregate` 接口；接口默认方法 `emit(...)` / `applyHistory(...)` 是 Template Method，聚合只实现 `apply(...)` 这个 hook，并通过组合的 `AggregateState` 保存 id、version 和 pending changes。
 - 事件持久化成功后，通过 Spring 的 `ApplicationEventPublisher` 发布 `EventEnvelope`。
 - `AccountProjection` 使用 `@EventListener` 在**同一个事务内**同步更新读模型；如果它抛出异常，事件写入也会回滚。
 - 如果某个副作用必须在事务提交后才做（例如调用外部服务），应使用 `@TransactionalEventListener(phase = AFTER_COMMIT)`。
@@ -233,7 +234,8 @@ src/main/java/dev/example/
 ├── AccountEventSourcingApplication.java
 ├── eventsourcing/                     # 事件溯源核心
 │   ├── EventType / DomainEvent / EventEnvelope / EventRegistry
-│   ├── AggregateRoot / EventStore / EventSourcedRepository
+│   ├── EventSourcedAggregate / AggregateState
+│   ├── EventStore / EventSourcedRepository
 │   ├── StateMachine / Transition / StateMachines
 │   ├── jackson/                       # 事件 JSON 编解码
 │   ├── mybatis/                       # MyBatis 事件存储实现

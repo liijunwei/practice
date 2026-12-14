@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class AggregateRootTest {
+class EventSourcedAggregateTest {
 
     private static final Clock CLOCK = Clock.fixed(
             Instant.parse("2026-01-02T03:04:05Z"), ZoneOffset.UTC);

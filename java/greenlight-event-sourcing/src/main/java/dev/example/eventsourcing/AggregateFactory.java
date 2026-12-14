@@ -6,7 +6,7 @@ import java.util.UUID;
  * Creates an empty, version-zero aggregate that can replay its history.
  */
 @FunctionalInterface
-public interface AggregateFactory<A extends AggregateRoot> {
+public interface AggregateFactory<A extends EventSourcedAggregate> {
 
     A create(UUID aggregateId);
 }

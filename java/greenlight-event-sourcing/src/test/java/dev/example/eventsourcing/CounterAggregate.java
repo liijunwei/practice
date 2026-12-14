@@ -6,7 +6,7 @@ import java.util.UUID;
 /**
  * Minimal aggregate used by the event-sourcing unit tests.
  */
-final class CounterAggregate extends AggregateRoot {
+final class CounterAggregate implements EventSourcedAggregate {
 
     static final String TYPE = "counter";
     static final EventType OPENED = EventType.of("counter.opened");
@@ -26,10 +26,11 @@ final class CounterAggregate extends AggregateRoot {
         }
     }
 
+    private final AggregateState state;
     private int value;
 
     private CounterAggregate(UUID aggregateId, Clock clock) {
-        super(aggregateId, clock);
+        this.state = new AggregateState(aggregateId, TYPE, clock);
     }
 
     static CounterAggregate empty(UUID aggregateId, Clock clock) {
@@ -54,12 +55,12 @@ final class CounterAggregate extends AggregateRoot {
     }
 
     @Override
-    public String aggregateType() {
-        return TYPE;
+    public AggregateState state() {
+        return state;
     }
 
     @Override
-    protected void apply(DomainEvent event, EventEnvelope envelope) {
+    public void apply(DomainEvent event, EventEnvelope envelope) {
         if (event instanceof Opened opened) {
             value = opened.initialValue();
         } else if (event instanceof Incremented incremented) {

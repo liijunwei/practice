@@ -16,11 +16,11 @@ import java.util.UUID;
  * that must only run after a successful commit can use
  * {@code @TransactionalEventListener}.</p>
  *
- * <p>The caller must run {@link #save(AggregateRoot)} inside a transaction,
+ * <p>The caller must run {@link #save(EventSourcedAggregate)} inside a transaction,
  * otherwise event persistence and listener side effects would not commit
  * atomically. The example repositories expose transactional save methods.</p>
  */
-public final class EventSourcedRepository<A extends AggregateRoot> {
+public final class EventSourcedRepository<A extends EventSourcedAggregate> {
 
     private final AggregateFactory<A> aggregateFactory;
     private final EventStore eventStore;

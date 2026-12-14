@@ -1,8 +1,9 @@
 package dev.example.account.debithold;
 
-import dev.example.eventsourcing.AggregateRoot;
+import dev.example.eventsourcing.AggregateState;
 import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventEnvelope;
+import dev.example.eventsourcing.EventSourcedAggregate;
 import dev.example.eventsourcing.StateMachine;
 import dev.example.eventsourcing.StateMachines;
 import dev.example.eventsourcing.Transition;
@@ -19,10 +20,11 @@ import java.util.UUID;
  * load replays the event stream. Its status is guarded by an explicit state
  * machine.
  */
-public final class DebitHold extends AggregateRoot implements StateMachine<DebitHoldStatus> {
+public final class DebitHold implements EventSourcedAggregate, StateMachine<DebitHoldStatus> {
 
     public static final String TYPE = "debit_hold";
 
+    private final AggregateState state;
     /**
      * All allowed state transitions live here.
      *
@@ -42,7 +44,7 @@ public final class DebitHold extends AggregateRoot implements StateMachine<Debit
     private Instant updatedAt;
 
     private DebitHold(UUID aggregateId, Clock clock) {
-        super(aggregateId, clock);
+        this.state = new AggregateState(aggregateId, TYPE, clock);
     }
 
     public static DebitHold create(
@@ -90,12 +92,12 @@ public final class DebitHold extends AggregateRoot implements StateMachine<Debit
     }
 
     @Override
-    public String aggregateType() {
-        return TYPE;
+    public AggregateState state() {
+        return state;
     }
 
     @Override
-    protected void apply(DomainEvent event, EventEnvelope envelope) {
+    public void apply(DomainEvent event, EventEnvelope envelope) {
         DebitHoldStatus next = StateMachines.nextState(this, event.eventType());
         status = next;
         if (event instanceof DebitHoldCreated created) {

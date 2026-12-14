@@ -95,27 +95,73 @@ public EventRegistry eventRegistry() {
 
 `JacksonEventPayloadCodec` 负责把事件 payload 编解码为 JSON。它使用独立配置的 `ObjectMapper`，事件字段命名固定在事件基础设施中，不依赖 Web 层 Jackson 设置。
 
-## 3. 聚合根
+## 3. 聚合接口与 Template Method
 
-`AggregateRoot` 提供：
+聚合不再继承抽象类，而是直接实现 `EventSourcedAggregate` 接口：
 
 ```java
-public abstract class AggregateRoot {
-    public final UUID aggregateId();
-    public final int version();
-    public final List<EventEnvelope> pendingChanges();
-    public final boolean hasUncommittedChanges();
+public interface EventSourcedAggregate {
+    AggregateState state();
 
-    public abstract String aggregateType();
-    protected abstract void apply(DomainEvent event, EventEnvelope envelope);
+    default UUID aggregateId() { ... }
+    default String aggregateType() { ... }
+    default int version() { ... }
+    default List<EventEnvelope> pendingChanges() { ... }
+    default boolean hasUncommittedChanges() { ... }
+    default void markChangesCommitted() { ... }
 
-    protected final void emit(DomainEvent event);
-    protected final void emit(DomainEvent event, UUID parentId);
+    // Template hook
+    void apply(DomainEvent event, EventEnvelope envelope);
 
-    public final void applyHistory(EventEnvelope envelope);
-    public final void markChangesCommitted();
+    // Template methods
+    default void emit(DomainEvent event) { emit(event, null); }
+    default void emit(DomainEvent event, UUID parentId) {
+        EventEnvelope envelope = state().nextEnvelope(event, parentId);
+        apply(event, envelope);
+        state().record(envelope);
+    }
+    default void applyHistory(EventEnvelope envelope) {
+        state().validateHistory(envelope);
+        apply(envelope.payload(), envelope);
+        state().advanceHistory(envelope);
+    }
 }
 ```
+
+这里固定的流程就是 Template Method：
+
+```text
+emit / applyHistory
+  -> 创建或校验 EventEnvelope
+  -> 调用聚合实现的 apply(...) 钩子
+  -> 推进版本 / 记录 pending change
+```
+
+聚合只需要实现两个东西：
+
+- `state()`：返回聚合组合的 `AggregateState`
+- `apply(...)`：实现该事件对领域状态的具体修改
+
+`AggregateState` 是普通组合对象，保存所有聚合共有的运行时数据：
+
+```java
+public final class AggregateState {
+    private final UUID aggregateId;
+    private final String aggregateType;
+    private final Clock clock;
+    private final List<EventEnvelope> pendingChanges;
+    private int version;
+}
+```
+
+这样 `Account`、`DebitHold` 都不再继承聚合基类。`DebitHold` 直接实现两个接口，也没有类继承：
+
+```java
+public final class DebitHold
+        implements EventSourcedAggregate, StateMachine<DebitHoldStatus> { ... }
+```
+
+需要注意一个 Java 语言的限制：接口方法不能声明为 `protected`，所以 `apply(...)` 作为模板钩子必须是 `public`。它在语义上是框架回调，业务命令应调用 `emit(...)`，不要直接调用 `apply(...)`。这是放弃抽象类后换取“无继承 + 接口默认模板方法”的代价。
 
 ### 3.1 emit
 
@@ -386,7 +432,7 @@ public record AccountFrozen(Instant frozenAt) implements AccountEvent {
 
 1. 定义事件 record，并放入该聚合的 sealed event interface。
 2. 在 `EventSourcingConfiguration.eventRegistry()` 注册事件。
-3. 编写聚合类，继承 `AggregateRoot`，实现 `aggregateType()` 和 `apply(...)`；需要状态约束时实现 `StateMachine`。
+3. 编写聚合类，实现 `EventSourcedAggregate` 接口，提供 `state()` 和 `apply(...)`；需要状态约束时再实现 `StateMachine`。在构造函数中创建 `new AggregateState(aggregateId, TYPE, clock)`。
 4. 提供创建方法（如 `open(...)`）和用于重放的工厂方法（如 `rehydrate(...)`）。
 5. 创建仓储，包装 `EventSourcedRepository<A>`；保存方法加 `@Transactional`。
 6. 如果需要读模型，创建投影监听器（`@EventListener` 或 `@TransactionalEventListener`），并用 MyBatis 更新对应表。

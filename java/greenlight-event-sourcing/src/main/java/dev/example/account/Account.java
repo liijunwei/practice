@@ -1,8 +1,9 @@
 package dev.example.account;
 
-import dev.example.eventsourcing.AggregateRoot;
+import dev.example.eventsourcing.AggregateState;
 import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventEnvelope;
+import dev.example.eventsourcing.EventSourcedAggregate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -13,10 +14,11 @@ import java.util.UUID;
 /**
  * Event-sourced account. {@code balance = available + pending}.
  */
-public final class Account extends AggregateRoot {
+public final class Account implements EventSourcedAggregate {
 
     public static final String TYPE = "account";
 
+    private final AggregateState state;
     private BigDecimal balance = BigDecimal.ZERO;
     private BigDecimal available = BigDecimal.ZERO;
     private BigDecimal pending = BigDecimal.ZERO;
@@ -24,7 +26,7 @@ public final class Account extends AggregateRoot {
     private Instant updatedAt;
 
     private Account(UUID aggregateId, Clock clock) {
-        super(aggregateId, clock);
+        this.state = new AggregateState(aggregateId, TYPE, clock);
     }
 
     public static Account open(UUID aggregateId, BigDecimal initialBalance, Clock clock) {
@@ -79,12 +81,12 @@ public final class Account extends AggregateRoot {
     }
 
     @Override
-    public String aggregateType() {
-        return TYPE;
+    public AggregateState state() {
+        return state;
     }
 
     @Override
-    protected void apply(DomainEvent event, EventEnvelope envelope) {
+    public void apply(DomainEvent event, EventEnvelope envelope) {
         if (event instanceof AccountCreated created) {
             balance = created.initialBalance();
             available = created.initialBalance();
