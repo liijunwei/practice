@@ -8,7 +8,7 @@ import java.util.Objects;
 
 public record AccountCreated(BigDecimal initialBalance) implements DomainEvent {
 
-    public static final EventType EVENT_TYPE = EventType.of("account.created");
+    public static final AccountEventType EVENT_TYPE = AccountEventType.ACCOUNT_CREATED;
 
     public AccountCreated {
         Objects.requireNonNull(initialBalance, "initialBalance");

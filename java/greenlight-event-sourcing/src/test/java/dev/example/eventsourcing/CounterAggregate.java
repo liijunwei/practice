@@ -9,8 +9,37 @@ import java.util.UUID;
 final class CounterAggregate implements EventSourcedAggregate {
 
     static final String TYPE = "counter";
-    static final EventType OPENED = EventType.of("counter.opened");
-    static final EventType INCREMENTED = EventType.of("counter.incremented");
+    static final CounterEventType OPENED = CounterEventType.OPENED;
+    static final CounterEventType INCREMENTED = CounterEventType.INCREMENTED;
+
+    enum CounterEventType implements EventType {
+        OPENED("counter.opened", "Counter opened"),
+        INCREMENTED("counter.incremented", "Counter incremented"),
+        ALIASED("counter.opened.alias", "Aliased counter opened");
+
+        private final String code;
+        private final String name;
+
+        CounterEventType(String code, String name) {
+            this.code = code;
+            this.name = name;
+        }
+
+        @Override
+        public String code() {
+            return code;
+        }
+
+        @Override
+        public String displayName() {
+            return name;
+        }
+
+        @Override
+        public String toString() {
+            return code;
+        }
+    }
 
     record Opened(int initialValue) implements DomainEvent {
         @Override

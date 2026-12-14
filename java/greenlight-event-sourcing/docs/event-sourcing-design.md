@@ -30,11 +30,26 @@
 
 ### 2.1 EventType 与 DomainEvent
 
-`EventType` 是持久化的稳定名称，与 Java 类名解耦：
+`EventType` 是持久化事件类型的契约：`code()` 是写入事件表的稳定值，`displayName()` 只用于展示：
 
 ```java
-public record EventType(String value) { ... }
+public interface EventType {
+    String code();
+    String displayName();
+}
 ```
+
+每个聚合在 `events` 包中定义自己的枚举实现它：
+
+```java
+public enum AccountEventType implements EventType {
+    ACCOUNT_CREATED("account.created", "账户已创建"),
+    BALANCE_CHANGED("account.balance_changed", "余额已变更");
+    ...
+}
+```
+
+持久化只能使用显式的 `code`，不能使用 `Enum.name()` 或 `ordinal()`。由于 `Enum.name()` 已经是 final 方法，人类可读名称的访问器叫 `displayName()`。
 
 `DomainEvent` 只描述领域事实，实现类使用不可变 record：
 
@@ -48,7 +63,7 @@ public interface DomainEvent {
 
 ```java
 public record AccountCreated(BigDecimal initialBalance) implements DomainEvent {
-    public static final EventType EVENT_TYPE = EventType.of("account.created");
+    public static final AccountEventType EVENT_TYPE = AccountEventType.ACCOUNT_CREATED;
 
     @Override
     public EventType eventType() {
@@ -86,16 +101,16 @@ public record EventEnvelope(
 @Bean
 public EventRegistry eventRegistry() {
     return EventRegistry.builder()
-            .register(AccountCreated.EVENT_TYPE, AccountCreated.class)
-            .register(BalanceChanged.EVENT_TYPE, BalanceChanged.class)
-            .register(DebitHoldCreated.EVENT_TYPE, DebitHoldCreated.class)
-            .register(DebitHoldReturned.EVENT_TYPE, DebitHoldReturned.class)
-            .register(DebitHoldReleased.EVENT_TYPE, DebitHoldReleased.class)
+            .register(AccountEventType.ACCOUNT_CREATED, AccountCreated.class)
+            .register(AccountEventType.BALANCE_CHANGED, BalanceChanged.class)
+            .register(DebitHoldEventType.DEBIT_HOLD_CREATED, DebitHoldCreated.class)
+            .register(DebitHoldEventType.DEBIT_HOLD_RETURNED, DebitHoldReturned.class)
+            .register(DebitHoldEventType.DEBIT_HOLD_RELEASED, DebitHoldReleased.class)
             .build();
 }
 ```
 
-所有持久化事件都必须在这里注册。`ExampleEventRegistrationTest` 会扫描 `dev.example.account` 包（包含子包）中实现 `DomainEvent` 的类，检查它们是否都登记在注册表中，因此新增事件若漏掉注册步骤会直接导致测试失败。
+注册表内部按 `code` 保存“枚举项 → 事件类”的映射：写入时事件存储使用 `eventType.code()`，读取时通过 `EventRegistry.typeOf(code)` 还原枚举，再由编码器通过 `EventRegistry.classOf(eventType)` 找到事件类。所有持久化事件都必须在这里注册。`ExampleEventRegistrationTest` 会扫描 `dev.example.account` 包（包含子包）中实现 `DomainEvent` 的类，检查它们是否都登记在注册表中，因此新增事件若漏掉注册步骤会直接导致测试失败。
 
 `JacksonEventPayloadCodec` 负责把事件 payload 编解码为 JSON。它使用独立配置的 `ObjectMapper`，事件字段命名固定在事件基础设施中，不依赖 Web 层 Jackson 设置。
 
@@ -389,18 +404,19 @@ MyBatis 只负责数据库映射；事件注册、版本规则和聚合行为仍
 
 ### 9.1 新增 account 事件
 
-1. 在 `src/main/java/dev/example/account/events/` 中新增 record，实现 `DomainEvent`，包含 `EVENT_TYPE` 和 `eventType()`。
-2. 在 `EventSourcingConfiguration.eventRegistry()` 中注册新的 `EventType` 和类。
-3. 在 `Account.apply(DomainEvent, EventEnvelope)` 中处理事件并修改状态。
-4. 在 `Account` 中增加命令方法，用 `emit(...)` 发出该事件。
-5. 如果它改变 `accounts` 读模型，在 `AccountProjection.on(...)` 中增加相应分支。
-6. 添加测试。`ExampleEventRegistrationTest` 会扫描包中实现 `DomainEvent` 的事件类并检查注册情况。
+1. 在 `AccountEventType` 中新增枚举项，例如 `ACCOUNT_CLOSED("account.closed", "账户已关闭")`。
+2. 在 `src/main/java/dev/example/account/events/` 中新增 record，实现 `DomainEvent`，用静态 `EVENT_TYPE` 引用该枚举项并实现 `eventType()`。
+3. 在 `EventSourcingConfiguration.eventRegistry()` 中注册新的枚举项和事件类。
+4. 在 `Account.apply(DomainEvent, EventEnvelope)` 中处理事件并修改状态。
+5. 在 `Account` 中增加命令方法，用 `emit(...)` 发出该事件。
+6. 如果它改变 `accounts` 读模型，在 `AccountProjection.on(...)` 中增加相应分支。
+7. 添加测试。`ExampleEventRegistrationTest` 会扫描包中实现 `DomainEvent` 的事件类并检查注册情况。
 
 示例：
 
 ```java
 public record AccountFrozen(long ctime) implements DomainEvent {
-    public static final EventType EVENT_TYPE = EventType.of("account.frozen");
+    public static final AccountEventType EVENT_TYPE = AccountEventType.ACCOUNT_FROZEN;
 
     @Override
     public EventType eventType() {
@@ -416,7 +432,7 @@ public record AccountFrozen(long ctime) implements DomainEvent {
 完整步骤如下：
 
 1. **新状态**：在 `DebitHoldStatus` 中增加枚举值，例如 `EXPIRED`。
-2. **新事件**：在 `src/main/java/dev/example/account/debithold/events/` 新增 record，实现 `DomainEvent`，并声明 `EVENT_TYPE`。
+2. **新事件**：在 `DebitHoldEventType` 中新增枚举项，并在 `src/main/java/dev/example/account/debithold/events/` 新增 record，实现 `DomainEvent`，并用静态 `EVENT_TYPE` 引用该枚举项。
 3. **注册事件**：在 `EventSourcingConfiguration.eventRegistry()` 中注册。
 4. **声明迁移**：在 `DebitHold.TRANSITIONS` 中添加边：
 
@@ -433,14 +449,15 @@ public record AccountFrozen(long ctime) implements DomainEvent {
 
 ### 9.3 新增一个聚合
 
-1. 定义事件 record，实现 `DomainEvent`，放入该聚合下的 `events` 包。
-2. 在 `EventSourcingConfiguration.eventRegistry()` 注册事件。
-3. 编写聚合类，实现 `EventSourcedAggregate` 接口，提供 `state()` 和 `apply(...)`；需要状态约束时再实现 `StateMachine`。在构造函数中创建 `new AggregateState(aggregateId, TYPE, clock)`。
-4. 提供创建方法（如 `open(...)`）和用于重放的工厂方法（如 `rehydrate(...)`）。
-5. 创建仓储，包装 `EventSourcedRepository<A>`；保存方法加 `@Transactional`。
-6. 如果需要读模型，创建投影监听器（`@EventListener` 或 `@TransactionalEventListener`），并用 MyBatis 更新对应表。
-7. 如果需要新的数据库表，在 `src/main/resources/db/migration/` 增加 Flyway 迁移。
-8. 添加注册完整性测试和领域/集成测试。
+1. 在该聚合下的 `events` 包定义事件类型枚举，实现 `EventType`，为每个事件提供显式 `code` 和 `displayName`。
+2. 定义事件 record，实现 `DomainEvent`，引用枚举项并实现 `eventType()`。
+3. 在 `EventSourcingConfiguration.eventRegistry()` 注册事件类型枚举项与事件类。
+4. 编写聚合类，实现 `EventSourcedAggregate` 接口，提供 `state()` 和 `apply(...)`；需要状态约束时再实现 `StateMachine`。在构造函数中创建 `new AggregateState(aggregateId, TYPE, clock)`。
+5. 提供创建方法（如 `open(...)`）和用于重放的工厂方法（如 `rehydrate(...)`）。
+6. 创建仓储，包装 `EventSourcedRepository<A>`；保存方法加 `@Transactional`。
+7. 如果需要读模型，创建投影监听器（`@EventListener` 或 `@TransactionalEventListener`），并用 MyBatis 更新对应表。
+8. 如果需要新的数据库表，在 `src/main/resources/db/migration/` 增加 Flyway 迁移。
+9. 添加注册完整性测试和领域/集成测试。
 
 ### 9.4 新增投影/副作用监听器
 

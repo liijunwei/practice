@@ -1,29 +1,20 @@
 package dev.example.eventsourcing;
 
-import java.util.Objects;
-
 /**
- * Stable, language-independent name of a domain event.
+ * Descriptor of a persisted event type.
  *
- * <p>The name is persisted in the event store and is deliberately decoupled
- * from the Java class name, so events can be renamed/refactored without
- * breaking the stream.</p>
+ * <p>Implementations are normally domain enums. {@link #code()} is the stable
+ * value persisted in the event store and must not change when the enum
+ * constant or Java class is renamed. {@link #displayName()} is a
+ * human-readable label and is never used for persistence.</p>
+ *
+ * <p>The accessor is called {@code displayName()} rather than {@code name()}
+ * because {@link Enum#name()} is final and already returns the Java constant
+ * name.</p>
  */
-public record EventType(String value) {
+public interface EventType {
 
-    public EventType {
-        Objects.requireNonNull(value, "value");
-        if (value.isBlank()) {
-            throw new IllegalArgumentException("event type must not be blank");
-        }
-    }
+    String code();
 
-    public static EventType of(String value) {
-        return new EventType(value);
-    }
-
-    @Override
-    public String toString() {
-        return value;
-    }
+    String displayName();
 }

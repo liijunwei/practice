@@ -15,7 +15,8 @@ class EventRegistryTest {
                 .register(CounterAggregate.INCREMENTED, CounterAggregate.Incremented.class)
                 .build();
 
-        assertEquals(CounterAggregate.Opened.class, registry.typeOf(CounterAggregate.OPENED));
+        assertEquals(CounterAggregate.Opened.class, registry.classOf(CounterAggregate.OPENED));
+        assertEquals(CounterAggregate.OPENED, registry.typeOf(CounterAggregate.OPENED.code()));
         assertEquals(2, registry.eventTypes().size());
     }
 
@@ -23,8 +24,11 @@ class EventRegistryTest {
     void rejectsUnregisteredType() {
         EventRegistry registry = EventRegistry.builder().build();
 
+        EventNotRegisteredException error = assertThrows(EventNotRegisteredException.class,
+                () -> registry.typeOf("unknown.event"));
+        assertEquals("unknown.event", error.code());
         assertThrows(EventNotRegisteredException.class,
-                () -> registry.typeOf(EventType.of("unknown.event")));
+                () -> registry.classOf(CounterAggregate.CounterEventType.ALIASED));
     }
 
     @Test
@@ -35,6 +39,6 @@ class EventRegistryTest {
         assertThrows(IllegalArgumentException.class,
                 () -> builder.register(CounterAggregate.OPENED, CounterAggregate.Incremented.class));
         assertThrows(IllegalArgumentException.class,
-                () -> builder.register(EventType.of("counter.opened.v2"), CounterAggregate.Opened.class));
+                () -> builder.register(CounterAggregate.CounterEventType.ALIASED, CounterAggregate.Opened.class));
     }
 }

@@ -35,7 +35,7 @@ public final class JacksonEventPayloadCodec {
     public DomainEvent decode(EventType eventType, String payload) {
         Objects.requireNonNull(eventType, "eventType");
         Objects.requireNonNull(payload, "payload");
-        Class<? extends DomainEvent> eventClass = registry.typeOf(eventType);
+        Class<? extends DomainEvent> eventClass = registry.classOf(eventType);
         try {
             DomainEvent event = objectMapper.readValue(payload, eventClass);
             if (!eventType.equals(event.eventType())) {

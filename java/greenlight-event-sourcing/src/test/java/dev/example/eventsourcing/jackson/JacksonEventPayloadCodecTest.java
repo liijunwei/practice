@@ -19,6 +19,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JacksonEventPayloadCodecTest {
 
+    private enum UnknownEventType implements EventType {
+        UNKNOWN("unknown.event", "Unknown");
+
+        private final String code;
+        private final String name;
+
+        UnknownEventType(String code, String name) {
+            this.code = code;
+            this.name = name;
+        }
+
+        @Override
+        public String code() {
+            return code;
+        }
+
+        @Override
+        public String displayName() {
+            return name;
+        }
+    }
+
     private final ObjectMapper mapper = new ObjectMapper()
             .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
     private final EventRegistry registry = EventRegistry.builder()
@@ -41,6 +63,6 @@ class JacksonEventPayloadCodecTest {
     @Test
     void rejectsUnregisteredType() {
         assertThrows(EventNotRegisteredException.class,
-                () -> codec.decode(EventType.of("unknown.event"), "{}"));
+                () -> codec.decode(UnknownEventType.UNKNOWN, "{}"));
     }
 }

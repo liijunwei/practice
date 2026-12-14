@@ -9,7 +9,7 @@ import java.util.UUID;
 
 public record DebitHoldCreated(UUID accountId, BigDecimal amount) implements DomainEvent {
 
-    public static final EventType EVENT_TYPE = EventType.of("debit_hold.created");
+    public static final DebitHoldEventType EVENT_TYPE = DebitHoldEventType.DEBIT_HOLD_CREATED;
 
     public DebitHoldCreated {
         Objects.requireNonNull(accountId, "accountId");

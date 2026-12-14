@@ -10,8 +10,31 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class StateMachinesTest {
 
-    private static final EventType OPEN = EventType.of("open");
-    private static final EventType CLOSE = EventType.of("close");
+    private enum TestEventType implements EventType {
+        OPEN("open", "Open"),
+        CLOSE("close", "Close");
+
+        private final String code;
+        private final String name;
+
+        TestEventType(String code, String name) {
+            this.code = code;
+            this.name = name;
+        }
+
+        @Override
+        public String code() {
+            return code;
+        }
+
+        @Override
+        public String displayName() {
+            return name;
+        }
+    }
+
+    private static final EventType OPEN = TestEventType.OPEN;
+    private static final EventType CLOSE = TestEventType.CLOSE;
 
     @Test
     void followsAllowedTransition() {

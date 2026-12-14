@@ -6,8 +6,10 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import dev.example.eventsourcing.EventRegistry;
 import dev.example.eventsourcing.EventStore;
 import dev.example.account.events.AccountCreated;
+import dev.example.account.events.AccountEventType;
 import dev.example.account.events.BalanceChanged;
 import dev.example.account.debithold.events.DebitHoldCreated;
+import dev.example.account.debithold.events.DebitHoldEventType;
 import dev.example.account.debithold.events.DebitHoldReleased;
 import dev.example.account.debithold.events.DebitHoldReturned;
 import dev.example.eventsourcing.jackson.JacksonEventPayloadCodec;
@@ -31,11 +33,11 @@ public class EventSourcingConfiguration {
         // Every event type persisted in the store must be registered here.
         // When adding an event record, add it to this registry as well.
         return EventRegistry.builder()
-                .register(AccountCreated.EVENT_TYPE, AccountCreated.class)
-                .register(BalanceChanged.EVENT_TYPE, BalanceChanged.class)
-                .register(DebitHoldCreated.EVENT_TYPE, DebitHoldCreated.class)
-                .register(DebitHoldReturned.EVENT_TYPE, DebitHoldReturned.class)
-                .register(DebitHoldReleased.EVENT_TYPE, DebitHoldReleased.class)
+                .register(AccountEventType.ACCOUNT_CREATED, AccountCreated.class)
+                .register(AccountEventType.BALANCE_CHANGED, BalanceChanged.class)
+                .register(DebitHoldEventType.DEBIT_HOLD_CREATED, DebitHoldCreated.class)
+                .register(DebitHoldEventType.DEBIT_HOLD_RETURNED, DebitHoldReturned.class)
+                .register(DebitHoldEventType.DEBIT_HOLD_RELEASED, DebitHoldReleased.class)
                 .build();
     }
 
@@ -54,7 +56,8 @@ public class EventSourcingConfiguration {
     @Bean
     public EventStore eventStore(
             EventMapper eventMapper,
+            EventRegistry eventRegistry,
             JacksonEventPayloadCodec codec) {
-        return new MyBatisEventStore(eventMapper, codec);
+        return new MyBatisEventStore(eventMapper, eventRegistry, codec);
     }
 }

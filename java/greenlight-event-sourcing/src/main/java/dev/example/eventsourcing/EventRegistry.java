@@ -1,45 +1,64 @@
 package dev.example.eventsourcing;
+
 import dev.example.eventsourcing.exception.EventNotRegisteredException;
 
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 /**
- * Maps persisted event type names to the Java classes used to deserialize
- * them. It is the event-sourcing equivalent of a serializer whitelist: only
- * explicitly registered types can be reconstructed from the store.
+ * Maps persisted event-type codes to the event-type descriptor and the Java
+ * class used to deserialize the payload. Only explicitly registered types can
+ * be reconstructed from the event store.
  */
 public final class EventRegistry {
 
-    private final Map<EventType, Class<? extends DomainEvent>> classes;
+    private final Map<String, Registration> registrationsByCode;
 
-    private EventRegistry(Map<EventType, Class<? extends DomainEvent>> classes) {
-        this.classes = Map.copyOf(classes);
+    private EventRegistry(Map<String, Registration> registrationsByCode) {
+        this.registrationsByCode = Map.copyOf(registrationsByCode);
     }
 
     public static Builder builder() {
         return new Builder();
     }
 
-    public Class<? extends DomainEvent> typeOf(EventType eventType) {
-        Objects.requireNonNull(eventType, "eventType");
-        Class<? extends DomainEvent> type = classes.get(eventType);
-        if (type == null) {
-            throw new EventNotRegisteredException(eventType);
+    /**
+     * Resolves a persisted event-type code to its registered enum/type object.
+     */
+    public EventType typeOf(String code) {
+        Objects.requireNonNull(code, "code");
+        Registration registration = registrationsByCode.get(code);
+        if (registration == null) {
+            throw new EventNotRegisteredException(code);
         }
-        return type;
+        return registration.eventType();
+    }
+
+    public Class<? extends DomainEvent> classOf(EventType eventType) {
+        Objects.requireNonNull(eventType, "eventType");
+        Registration registration = registrationsByCode.get(eventType.code());
+        if (registration == null) {
+            throw new EventNotRegisteredException(eventType.code());
+        }
+        return registration.eventClass();
     }
 
     public Set<EventType> eventTypes() {
-        return classes.keySet();
+        Set<EventType> eventTypes = new LinkedHashSet<>();
+        for (Registration registration : registrationsByCode.values()) {
+            eventTypes.add(registration.eventType());
+        }
+        return Set.copyOf(eventTypes);
     }
 
     public static final class Builder {
 
-        private final Map<EventType, Class<? extends DomainEvent>> classes = new LinkedHashMap<>();
+        private final Map<String, Registration> registrationsByCode = new LinkedHashMap<>();
+        private final Set<Class<? extends DomainEvent>> eventClasses = new HashSet<>();
 
         private Builder() {
         }
@@ -47,25 +66,25 @@ public final class EventRegistry {
         public Builder register(EventType eventType, Class<? extends DomainEvent> eventClass) {
             Objects.requireNonNull(eventType, "eventType");
             Objects.requireNonNull(eventClass, "eventClass");
-            if (classes.containsKey(eventType)) {
-                throw new IllegalArgumentException("event type already registered: " + eventType);
+            String code = eventType.code();
+            if (code == null || code.isBlank()) {
+                throw new IllegalArgumentException("event type code must not be blank");
             }
-            if (classes.containsValue(eventClass)) {
+            if (registrationsByCode.containsKey(code)) {
+                throw new IllegalArgumentException("event code already registered: " + code);
+            }
+            if (!eventClasses.add(eventClass)) {
                 throw new IllegalArgumentException("event class already registered: " + eventClass.getName());
             }
-            classes.put(eventType, eventClass);
+            registrationsByCode.put(code, new Registration(eventType, eventClass));
             return this;
         }
 
         public EventRegistry build() {
-            Map<Class<? extends DomainEvent>, EventType> reverse = new HashMap<>();
-            for (Map.Entry<EventType, Class<? extends DomainEvent>> entry : classes.entrySet()) {
-                EventType previous = reverse.put(entry.getValue(), entry.getKey());
-                if (previous != null) {
-                    throw new IllegalArgumentException("event class registered twice: " + entry.getValue().getName());
-                }
-            }
-            return new EventRegistry(classes);
+            return new EventRegistry(registrationsByCode);
         }
+    }
+
+    private record Registration(EventType eventType, Class<? extends DomainEvent> eventClass) {
     }
 }

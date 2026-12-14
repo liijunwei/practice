@@ -5,7 +5,7 @@ import dev.example.eventsourcing.EventType;
 
 public record DebitHoldReleased() implements DomainEvent {
 
-    public static final EventType EVENT_TYPE = EventType.of("debit_hold.released");
+    public static final DebitHoldEventType EVENT_TYPE = DebitHoldEventType.DEBIT_HOLD_RELEASED;
 
     @Override
     public EventType eventType() {

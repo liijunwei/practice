@@ -30,7 +30,10 @@ class ExampleEventRegistrationTest {
         assertFalse(eventClasses.isEmpty());
         for (Class<?> eventClass : eventClasses) {
             EventType eventType = eventTypeOf(eventClass);
-            assertEquals(eventClass, registry.typeOf(eventType), eventClass.getName());
+            assertFalse(eventType.code().isBlank());
+            assertFalse(eventType.displayName().isBlank());
+            assertEquals(eventType, registry.typeOf(eventType.code()));
+            assertEquals(eventClass, registry.classOf(eventType), eventClass.getName());
         }
     }
 

@@ -8,7 +8,7 @@ import java.util.Objects;
 
 public record BalanceChanged(BigDecimal availableDelta, BigDecimal pendingDelta) implements DomainEvent {
 
-    public static final EventType EVENT_TYPE = EventType.of("account.balance_changed");
+    public static final AccountEventType EVENT_TYPE = AccountEventType.BALANCE_CHANGED;
 
     public BalanceChanged {
         Objects.requireNonNull(availableDelta, "availableDelta");

@@ -1,19 +1,17 @@
 package dev.example.eventsourcing.exception;
 
-import dev.example.eventsourcing.EventType;
-
 import java.util.Objects;
 
 public class EventNotRegisteredException extends EventSourcingException {
 
-    private final EventType eventType;
+    private final String code;
 
-    public EventNotRegisteredException(EventType eventType) {
-        super("event not registered: " + Objects.requireNonNull(eventType, "eventType"));
-        this.eventType = eventType;
+    public EventNotRegisteredException(String code) {
+        super("event not registered: " + Objects.requireNonNull(code, "code"));
+        this.code = code;
     }
 
-    public EventType eventType() {
-        return eventType;
+    public String code() {
+        return code;
     }
 }
