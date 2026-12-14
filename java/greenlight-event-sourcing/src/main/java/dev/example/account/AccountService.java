@@ -2,7 +2,7 @@ package dev.example.account;
 
 import dev.example.account.debithold.DebitHold;
 import dev.example.account.debithold.DebitHoldRepository;
-import dev.example.eventsourcing.AggregateNotFoundException;
+import dev.example.eventsourcing.exception.AggregateNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

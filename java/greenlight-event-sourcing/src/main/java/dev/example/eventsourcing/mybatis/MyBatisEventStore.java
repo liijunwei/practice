@@ -4,7 +4,7 @@ import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventEnvelope;
 import dev.example.eventsourcing.EventStore;
 import dev.example.eventsourcing.EventType;
-import dev.example.eventsourcing.EventVersionConflictException;
+import dev.example.eventsourcing.exception.EventVersionConflictException;
 import dev.example.eventsourcing.jackson.JacksonEventPayloadCodec;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;

@@ -1,4 +1,6 @@
-package dev.example.eventsourcing;
+package dev.example.eventsourcing.exception;
+
+import dev.example.eventsourcing.EventType;
 
 import java.util.Objects;
 

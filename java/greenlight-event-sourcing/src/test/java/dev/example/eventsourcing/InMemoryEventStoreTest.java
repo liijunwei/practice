@@ -1,4 +1,5 @@
 package dev.example.eventsourcing;
+import dev.example.eventsourcing.exception.EventVersionConflictException;
 
 import dev.example.eventsourcing.inmemory.InMemoryEventStore;
 import org.junit.jupiter.api.Test;

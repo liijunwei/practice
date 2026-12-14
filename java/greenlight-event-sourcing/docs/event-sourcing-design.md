@@ -8,6 +8,8 @@
 
 数据库访问使用 MyBatis，事务使用 Spring 的 `@Transactional`，事件发布和消费使用 Spring 的 `ApplicationEventPublisher` / `@EventListener`。它不是 Go 版本接口的逐行翻译。
 
+事件溯源相关异常统一放在 `dev.example.eventsourcing.exception` 包中。
+
 ## 1. 目标
 
 - 事件流是聚合状态的唯一事实来源。

@@ -1,4 +1,4 @@
-package dev.example.eventsourcing;
+package dev.example.eventsourcing.exception;
 
 /**
  * Base class for event-sourcing failures. They are unchecked so domain code

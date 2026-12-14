@@ -4,7 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventRegistry;
-import dev.example.eventsourcing.EventSerializationException;
+import dev.example.eventsourcing.exception.EventSerializationException;
 import dev.example.eventsourcing.EventType;
 
 import java.util.Objects;

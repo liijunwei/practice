@@ -3,7 +3,7 @@ package dev.example.eventsourcing.jackson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import dev.example.eventsourcing.DomainEvent;
-import dev.example.eventsourcing.EventNotRegisteredException;
+import dev.example.eventsourcing.exception.EventNotRegisteredException;
 import dev.example.eventsourcing.EventRegistry;
 import dev.example.eventsourcing.EventType;
 import dev.example.account.events.AccountCreated;

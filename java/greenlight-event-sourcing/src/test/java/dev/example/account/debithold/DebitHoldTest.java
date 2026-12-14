@@ -1,6 +1,6 @@
 package dev.example.account.debithold;
 
-import dev.example.eventsourcing.NoTransitionException;
+import dev.example.eventsourcing.exception.NoTransitionException;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;

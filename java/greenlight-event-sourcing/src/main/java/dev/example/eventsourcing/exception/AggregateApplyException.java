@@ -1,4 +1,4 @@
-package dev.example.eventsourcing;
+package dev.example.eventsourcing.exception;
 
 import java.util.Objects;
 import java.util.UUID;

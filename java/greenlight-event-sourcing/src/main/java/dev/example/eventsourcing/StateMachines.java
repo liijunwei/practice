@@ -1,4 +1,5 @@
 package dev.example.eventsourcing;
+import dev.example.eventsourcing.exception.NoTransitionException;
 
 import java.util.Objects;
 

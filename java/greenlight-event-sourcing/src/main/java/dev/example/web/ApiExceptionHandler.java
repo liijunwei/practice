@@ -1,8 +1,8 @@
 package dev.example.web;
 
 import dev.example.account.NotEnoughBalanceException;
-import dev.example.eventsourcing.AggregateNotFoundException;
-import dev.example.eventsourcing.EventVersionConflictException;
+import dev.example.eventsourcing.exception.AggregateNotFoundException;
+import dev.example.eventsourcing.exception.EventVersionConflictException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;

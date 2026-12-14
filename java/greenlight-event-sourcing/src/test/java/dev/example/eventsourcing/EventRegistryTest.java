@@ -1,4 +1,5 @@
 package dev.example.eventsourcing;
+import dev.example.eventsourcing.exception.EventNotRegisteredException;
 
 import org.junit.jupiter.api.Test;
 

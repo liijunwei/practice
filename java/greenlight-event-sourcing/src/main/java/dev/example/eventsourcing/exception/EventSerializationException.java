@@ -1,4 +1,4 @@
-package dev.example.eventsourcing;
+package dev.example.eventsourcing.exception;
 
 public class EventSerializationException extends EventSourcingException {
 

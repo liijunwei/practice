@@ -1,4 +1,6 @@
 package dev.example.eventsourcing;
+import dev.example.eventsourcing.exception.AggregateApplyException;
+import dev.example.eventsourcing.exception.AggregateNotFoundException;
 
 import org.springframework.context.ApplicationEventPublisher;
 

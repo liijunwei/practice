@@ -1,4 +1,5 @@
 package dev.example.eventsourcing;
+import dev.example.eventsourcing.exception.EventVersionConflictException;
 
 import java.util.List;
 import java.util.UUID;

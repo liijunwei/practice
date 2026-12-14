@@ -236,6 +236,7 @@ src/main/java/dev/example/
 │   ├── EventSourcedAggregate / AggregateState
 │   ├── EventStore / EventSourcedRepository
 │   ├── StateMachine / Transition / StateMachines
+│   ├── exception/                     # 事件溯源异常
 │   ├── jackson/                       # 事件 JSON 编解码
 │   ├── mybatis/                       # MyBatis 事件存储实现
 │   └── inmemory/                      # 内存事件存储（测试用）
