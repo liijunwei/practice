@@ -1,5 +1,7 @@
 package dev.example.account;
 
+import dev.example.account.events.AccountCreated;
+import dev.example.account.events.BalanceChanged;
 import dev.example.eventsourcing.AggregateState;
 import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventEnvelope;

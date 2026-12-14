@@ -1,5 +1,8 @@
 package dev.example.account.debithold;
 
+import dev.example.account.debithold.events.DebitHoldCreated;
+import dev.example.account.debithold.events.DebitHoldReleased;
+import dev.example.account.debithold.events.DebitHoldReturned;
 import dev.example.eventsourcing.AggregateState;
 import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventEnvelope;

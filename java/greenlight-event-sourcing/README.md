@@ -113,16 +113,16 @@ command
 
 ## 新增事件与状态迁移
 
-这是扩展本项目时最重要的部分。事件通过 package 分组，而不是通过中间事件接口划分；`DomainEvent` 是唯一的公共事件契约。
+这是扩展本项目时最重要的部分。事件通过 package 分组，而不是通过中间事件接口划分；每个聚合的事件放在该聚合下的独立 `events` 包中，`DomainEvent` 是唯一的公共事件契约。
 
-- 账户事件在 `src/main/java/dev/example/account/`。
-- 冻结事件在 `src/main/java/dev/example/account/debithold/`。
+- 账户事件在 `src/main/java/dev/example/account/events/`。
+- 冻结事件在 `src/main/java/dev/example/account/debithold/events/`。
 
 ### 新增 account 事件
 
 以新增 `account.closed` 为例：
 
-1. 在 `src/main/java/dev/example/account/` 新建事件 record，实现 `DomainEvent`，并提供 `EVENT_TYPE`：
+1. 在 `src/main/java/dev/example/account/events/` 新建事件 record，实现 `DomainEvent`，并提供 `EVENT_TYPE`：
 
    ```java
    public record AccountClosed(Instant closedAt) implements DomainEvent {
@@ -151,7 +151,7 @@ command
 以新增 `EXPIRED` 状态为例，涉及四个位置：
 
 1. **状态**：在 `src/main/java/dev/example/account/debithold/DebitHoldStatus.java` 增加枚举值。
-2. **事件**：在 `src/main/java/dev/example/account/debithold/` 新建事件 record，实现 `DomainEvent`。
+2. **事件**：在 `src/main/java/dev/example/account/debithold/events/` 新建事件 record，实现 `DomainEvent`。
 3. **注册**：在 `EventSourcingConfiguration.eventRegistry()` 中注册事件类型。
 4. **状态迁移**：在 `src/main/java/dev/example/account/debithold/DebitHold.java` 的 `TRANSITIONS` 中增加边：
 
@@ -240,11 +240,13 @@ src/main/java/dev/example/
 │   ├── mybatis/                       # MyBatis 事件存储实现
 │   └── inmemory/                      # 内存事件存储（测试用）
 ├── account/                           # 唯一示例领域
-│   ├── Account / AccountCreated / BalanceChanged
+│   ├── Account
+│   ├── events/                         # AccountCreated / BalanceChanged
 │   ├── AccountProjection               # 读取账户事件并更新读模型
 │   ├── AccountRepository / AccountService
 │   ├── persistence/                    # AccountMapper / AccountRow
 │   ├── debithold/                      # DebitHold 聚合 + 状态机
+│   │   └── events/                     # DebitHoldCreated / Returned / Released
 │   └── web/                            # 最小 HTTP 接口
 ├── config/                             # Spring Bean 装配
 └── web/                                # 异常到 HTTP 状态的映射

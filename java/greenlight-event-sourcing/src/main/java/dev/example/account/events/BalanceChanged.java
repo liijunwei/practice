@@ -1,4 +1,4 @@
-package dev.example.account;
+package dev.example.account.events;
 
 import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventType;

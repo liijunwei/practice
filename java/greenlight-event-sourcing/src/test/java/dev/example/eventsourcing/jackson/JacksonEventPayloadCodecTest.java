@@ -6,7 +6,7 @@ import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventNotRegisteredException;
 import dev.example.eventsourcing.EventRegistry;
 import dev.example.eventsourcing.EventType;
-import dev.example.account.AccountCreated;
+import dev.example.account.events.AccountCreated;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;

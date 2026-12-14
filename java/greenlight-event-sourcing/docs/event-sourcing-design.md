@@ -55,7 +55,7 @@ public record AccountCreated(BigDecimal initialBalance) implements DomainEvent {
 }
 ```
 
-事件按 package 分组，不再为每个聚合定义中间事件接口；`DomainEvent` 是唯一的公共事件契约。
+事件按 package 分组，不再为每个聚合定义中间事件接口；每个聚合的事件放在该聚合下的独立 `events` 包中，`DomainEvent` 是唯一的公共事件契约。
 
 ### 2.2 EventEnvelope
 
@@ -387,7 +387,7 @@ MyBatis 只负责数据库映射；事件注册、版本规则和聚合行为仍
 
 ### 9.1 新增 account 事件
 
-1. 在 `src/main/java/dev/example/account/` 中新增 record，实现 `DomainEvent`，包含 `EVENT_TYPE` 和 `eventType()`。
+1. 在 `src/main/java/dev/example/account/events/` 中新增 record，实现 `DomainEvent`，包含 `EVENT_TYPE` 和 `eventType()`。
 2. 在 `EventSourcingConfiguration.eventRegistry()` 中注册新的 `EventType` 和类。
 3. 在 `Account.apply(DomainEvent, EventEnvelope)` 中处理事件并修改状态。
 4. 在 `Account` 中增加命令方法，用 `emit(...)` 发出该事件。
@@ -414,7 +414,7 @@ public record AccountFrozen(Instant frozenAt) implements DomainEvent {
 完整步骤如下：
 
 1. **新状态**：在 `DebitHoldStatus` 中增加枚举值，例如 `EXPIRED`。
-2. **新事件**：在 `src/main/java/dev/example/account/debithold/` 新增 record，实现 `DomainEvent`，并声明 `EVENT_TYPE`。
+2. **新事件**：在 `src/main/java/dev/example/account/debithold/events/` 新增 record，实现 `DomainEvent`，并声明 `EVENT_TYPE`。
 3. **注册事件**：在 `EventSourcingConfiguration.eventRegistry()` 中注册。
 4. **声明迁移**：在 `DebitHold.TRANSITIONS` 中添加边：
 
@@ -431,7 +431,7 @@ public record AccountFrozen(Instant frozenAt) implements DomainEvent {
 
 ### 9.3 新增一个聚合
 
-1. 定义事件 record，实现 `DomainEvent`，放入该聚合的 package。
+1. 定义事件 record，实现 `DomainEvent`，放入该聚合下的 `events` 包。
 2. 在 `EventSourcingConfiguration.eventRegistry()` 注册事件。
 3. 编写聚合类，实现 `EventSourcedAggregate` 接口，提供 `state()` 和 `apply(...)`；需要状态约束时再实现 `StateMachine`。在构造函数中创建 `new AggregateState(aggregateId, TYPE, clock)`。
 4. 提供创建方法（如 `open(...)`）和用于重放的工厂方法（如 `rehydrate(...)`）。

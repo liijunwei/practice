@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.example.account.debithold.DebitHold;
 import dev.example.account.debithold.DebitHoldRepository;
 import dev.example.account.debithold.DebitHoldStatus;
+import dev.example.account.events.AccountCreated;
 import dev.example.eventsourcing.AggregateNotFoundException;
 import dev.example.eventsourcing.EventEnvelope;
 import dev.example.eventsourcing.EventStore;

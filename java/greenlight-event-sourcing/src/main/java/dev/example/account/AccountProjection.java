@@ -1,6 +1,8 @@
 package dev.example.account;
 
 import dev.example.account.persistence.AccountMapper;
+import dev.example.account.events.AccountCreated;
+import dev.example.account.events.BalanceChanged;
 import dev.example.eventsourcing.AggregateNotFoundException;
 import dev.example.eventsourcing.EventEnvelope;
 import org.springframework.context.event.EventListener;

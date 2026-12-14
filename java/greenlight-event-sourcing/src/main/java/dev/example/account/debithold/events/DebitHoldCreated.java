@@ -1,4 +1,4 @@
-package dev.example.account.debithold;
+package dev.example.account.debithold.events;
 
 import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventType;
