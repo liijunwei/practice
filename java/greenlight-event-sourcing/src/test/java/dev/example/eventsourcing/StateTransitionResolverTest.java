@@ -11,15 +11,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class StateTransitionResolverTest {
 
     private enum TestEventType implements EventType {
-        OPEN("open", "Open"),
-        CLOSE("close", "Close");
+        OPEN("open", "Open", TestEvent.class),
+        CLOSE("close", "Close", TestEvent.class);
 
         private final String code;
         private final String name;
+        private final Class<? extends DomainEvent> eventClass;
 
-        TestEventType(String code, String name) {
+        TestEventType(String code, String name, Class<? extends DomainEvent> eventClass) {
             this.code = code;
             this.name = name;
+            this.eventClass = eventClass;
         }
 
         @Override
@@ -30,6 +32,18 @@ class StateTransitionResolverTest {
         @Override
         public String displayName() {
             return name;
+        }
+
+        @Override
+        public Class<? extends DomainEvent> eventClass() {
+            return eventClass;
+        }
+    }
+
+    private record TestEvent() implements DomainEvent {
+        @Override
+        public EventType eventType() {
+            return TestEventType.OPEN;
         }
     }
 

@@ -13,16 +13,18 @@ final class CounterAggregate implements EventSourcedAggregate {
     static final CounterEventType INCREMENTED = CounterEventType.INCREMENTED;
 
     enum CounterEventType implements EventType {
-        OPENED("counter.opened", "Counter opened"),
-        INCREMENTED("counter.incremented", "Counter incremented"),
-        ALIASED("counter.opened.alias", "Aliased counter opened");
+        OPENED("counter.opened", "Counter opened", CounterAggregate.Opened.class),
+        INCREMENTED("counter.incremented", "Counter incremented", CounterAggregate.Incremented.class),
+        ALIASED("counter.opened.alias", "Aliased counter opened", CounterAggregate.Opened.class);
 
         private final String code;
         private final String name;
+        private final Class<? extends DomainEvent> eventClass;
 
-        CounterEventType(String code, String name) {
+        CounterEventType(String code, String name, Class<? extends DomainEvent> eventClass) {
             this.code = code;
             this.name = name;
+            this.eventClass = eventClass;
         }
 
         @Override
@@ -33,6 +35,11 @@ final class CounterAggregate implements EventSourcedAggregate {
         @Override
         public String displayName() {
             return name;
+        }
+
+        @Override
+        public Class<? extends DomainEvent> eventClass() {
+            return eventClass;
         }
 
         @Override

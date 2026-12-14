@@ -9,8 +9,6 @@ import java.util.UUID;
 
 public record DebitHoldCreated(UUID accountId, BigDecimal amount) implements DomainEvent {
 
-    public static final DebitHoldEventType EVENT_TYPE = DebitHoldEventType.DEBIT_HOLD_CREATED;
-
     public DebitHoldCreated {
         Objects.requireNonNull(accountId, "accountId");
         Objects.requireNonNull(amount, "amount");
@@ -21,6 +19,6 @@ public record DebitHoldCreated(UUID accountId, BigDecimal amount) implements Dom
 
     @Override
     public EventType eventType() {
-        return EVENT_TYPE;
+        return DebitHoldEventType.DEBIT_HOLD_CREATED;
     }
 }

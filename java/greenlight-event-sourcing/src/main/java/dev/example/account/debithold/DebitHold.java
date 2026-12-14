@@ -1,6 +1,7 @@
 package dev.example.account.debithold;
 
 import dev.example.account.debithold.events.DebitHoldCreated;
+import dev.example.account.debithold.events.DebitHoldEventType;
 import dev.example.account.debithold.events.DebitHoldReleased;
 import dev.example.account.debithold.events.DebitHoldReturned;
 import dev.example.eventsourcing.AggregateState;
@@ -35,9 +36,12 @@ public final class DebitHold implements EventSourcedAggregate, StateMachine<Debi
      * and handle the event in {@link #apply(DomainEvent, EventEnvelope)}.</p>
      */
     private static final List<Transition<DebitHoldStatus>> TRANSITIONS = List.of(
-            new Transition<>(DebitHoldStatus.NEW, DebitHoldStatus.CREATED, DebitHoldCreated.EVENT_TYPE),
-            new Transition<>(DebitHoldStatus.CREATED, DebitHoldStatus.RETURNED, DebitHoldReturned.EVENT_TYPE),
-            new Transition<>(DebitHoldStatus.CREATED, DebitHoldStatus.RELEASED, DebitHoldReleased.EVENT_TYPE));
+            new Transition<>(DebitHoldStatus.NEW, DebitHoldStatus.CREATED,
+                    DebitHoldEventType.DEBIT_HOLD_CREATED),
+            new Transition<>(DebitHoldStatus.CREATED, DebitHoldStatus.RETURNED,
+                    DebitHoldEventType.DEBIT_HOLD_RETURNED),
+            new Transition<>(DebitHoldStatus.CREATED, DebitHoldStatus.RELEASED,
+                    DebitHoldEventType.DEBIT_HOLD_RELEASED));
 
     private DebitHoldStatus status = DebitHoldStatus.NEW;
     private UUID accountId;

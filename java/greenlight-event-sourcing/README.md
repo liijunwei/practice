@@ -2,7 +2,7 @@
 
 一个只聚焦 Event Sourcing 的 Spring Boot 示例项目，包含三部分：
 
-1. **事件溯源核心框架**：聚合、事件、事件存储、事件注册与 JSON 编解码、状态机、事件发布。
+1. **事件溯源核心框架**：聚合、事件、事件存储、JSON 多态编解码、状态机、事件发布。
 2. **一个完整的例子**：`account` / `debit_hold`，展示账户事件流、跨聚合事务、读模型投影。
 3. **一个最小 HTTP 接口**：`/api/account` 和 `/api/debit-hold`，用来运行和观察效果。
 
@@ -120,7 +120,7 @@ command
 - 账户事件在 `src/main/java/dev/example/account/events/`。
 - 冻结事件在 `src/main/java/dev/example/account/debithold/events/`。
 
-每个事件包中都有一个实现 `EventType` 的枚举：`AccountEventType` 和 `DebitHoldEventType`。枚举同时保存持久化用的显式 `code` 和展示用的 `name`；`code` 是写入 `events.event_type` 的值，不能依赖枚举的 `name()` 或 `ordinal()`。
+每个事件包中都有一个实现 `EventType` 的枚举：`AccountEventType` 和 `DebitHoldEventType`。枚举同时保存持久化用的显式 `code`、展示用的 `name` 和事件类 `eventClass`；`code` 是写入 `events.event_type` 的值，不能依赖枚举的 `name()` 或 `ordinal()`。Jackson 根据这些枚举项自动注册多态 subtype，不需要单独的 `EventRegistry`。
 
 ### 新增 account 事件
 
@@ -129,62 +129,57 @@ command
 1. 在 `AccountEventType` 中增加枚举项：
 
    ```java
-   ACCOUNT_CLOSED("account.closed", "账户已关闭");
+   ACCOUNT_CLOSED("account.closed", "账户已关闭", AccountClosed.class);
    ```
 
 2. 在 `src/main/java/dev/example/account/events/` 新建事件 record，实现 `DomainEvent`，并引用该枚举项：
 
    ```java
    public record AccountClosed(long ctime) implements DomainEvent {
-       public static final AccountEventType EVENT_TYPE = AccountEventType.ACCOUNT_CLOSED;
-
        @Override
        public EventType eventType() {
-           return EVENT_TYPE;
+           return AccountEventType.ACCOUNT_CLOSED;
        }
    }
    ```
 
-3. 在 `src/main/java/dev/example/config/EventSourcingConfiguration.java` 的 `eventRegistry()` 中注册：
+3. 在 `Account.java` 的 `apply(DomainEvent, EventEnvelope)` 中处理该事件，修改账户状态。
+4. 如果该事件改变 `accounts` 读模型，在 `AccountProjection.java` 的 `on(EventEnvelope)` 中增加处理。
+5. 在 `Account` 上增加相应的命令方法（通过 `emit(...)` 产生事件）。
+6. 添加测试。`ExampleEventTypeTest` 会扫描 `dev.example.account` 包中实现 `DomainEvent` 的类，检查它们是否都被事件类型枚举引用。
 
-   ```java
-   .register(AccountEventType.ACCOUNT_CLOSED, AccountClosed.class)
-   ```
+同一聚合内新增事件不需要修改中心配置：`EventSourcingConfiguration` 会遍历 `AccountEventType.values()` 自动注册 JSON subtype。只有新增一个事件类型枚举（通常意味着新增聚合）时，才需要在配置里增加该枚举的 `values()`。
 
-4. 在 `Account.java` 的 `apply(DomainEvent, EventEnvelope)` 中处理该事件，修改账户状态。
-5. 如果该事件改变 `accounts` 读模型，在 `AccountProjection.java` 的 `on(EventEnvelope)` 中增加处理。
-6. 在 `Account` 上增加相应的命令方法（通过 `emit(...)` 产生事件）。
-7. 添加测试。`ExampleEventRegistrationTest` 会扫描 `dev.example.account` 包中实现 `DomainEvent` 的类，检查它们是否都已在注册表中登记；忘记第 2/3 步会失败。
+事件 payload JSON 由 Jackson 自动包含 `event_type` 类型字段，例如 `{"event_type":"account.created","initial_balance":100}`。数据库的 `events.event_type` 列仍然保存同一个 code，读取时会校验两者一致。
 
 ### 新增 debit_hold 事件和状态迁移
 
-以新增 `EXPIRED` 状态为例，涉及四个位置：
+以新增 `EXPIRED` 状态为例，涉及以下位置：
 
 1. **状态**：在 `src/main/java/dev/example/account/debithold/DebitHoldStatus.java` 增加枚举值。
-2. **事件**：在 `DebitHoldEventType` 中增加枚举项，并在 `src/main/java/dev/example/account/debithold/events/` 新建事件 record，实现 `DomainEvent`、声明 `EVENT_TYPE`。
-3. **注册**：在 `EventSourcingConfiguration.eventRegistry()` 中注册事件类型。
-4. **状态迁移**：在 `src/main/java/dev/example/account/debithold/DebitHold.java` 的 `TRANSITIONS` 中增加边：
+2. **事件**：在 `DebitHoldEventType` 中增加带 `eventClass` 的枚举项，并在 `src/main/java/dev/example/account/debithold/events/` 新建事件 record，实现 `DomainEvent`。
+3. **状态迁移**：在 `src/main/java/dev/example/account/debithold/DebitHold.java` 的 `TRANSITIONS` 中增加边：
 
    ```java
    new Transition<>(
        DebitHoldStatus.CREATED,
        DebitHoldStatus.EXPIRED,
-       DebitHoldExpired.EVENT_TYPE)
+       DebitHoldEventType.DEBIT_HOLD_EXPIRED)
    ```
 
-5. **事件处理**：在 `DebitHold.apply(...)` 中处理该事件。状态校验已经由下面这行统一完成：
+4. **事件处理**：在 `DebitHold.apply(...)` 中处理该事件。状态校验已经由下面这行统一完成：
 
    ```java
    DebitHoldStatus next = StateTransitionResolver.nextState(this, event.eventType());
    ```
 
    如果没有声明对应的 `Transition`，会抛 `NoTransitionException`。
-6. 如果该状态需要命令入口，在 `DebitHold` 上增加类似 `returnHold()` / `releaseHold()` 的方法。
-7. 添加测试，参考 `DebitHoldTest`。
+5. 如果该状态需要命令入口，在 `DebitHold` 上增加类似 `returnHold()` / `releaseHold()` 的方法。
+6. 添加测试，参考 `DebitHoldTest`。
 
 **一句话总结**：
 
-- 新事件：事件类型枚举项 + 事件 record（实现 `DomainEvent`）+ `EventSourcingConfiguration.eventRegistry()` + 聚合的 `apply`，需要时再更新投影监听器。
+- 新事件：事件类型枚举项（带事件类）+ 事件 record（实现 `DomainEvent`）+ 聚合的 `apply`，需要时再更新投影监听器。Jackson subtype 由枚举自动注册。
 - 新状态迁移：`DebitHoldStatus` + `DebitHold.TRANSITIONS`，并在同一聚合的 `apply` 中处理事件。
 - 账户目前没有状态机；如果以后需要，给 `Account` 实现 `StateMachine<AccountStatus>`，方式与 `DebitHold` 相同。
 
@@ -193,6 +188,8 @@ command
 - `src/main/resources/db/migration/V1__event_sourcing.sql`
   - `events`：事件表，主键 `(aggregate_id, version)`。
   - `accounts`：账户读模型投影表。
+- `V2__ctime_utime_unix_seconds.sql`：时间列改为秒级 Unix timestamp。
+- `V3__add_event_type_to_payload.sql`：为已有事件 payload 补上 Jackson 多态的 `event_type` 字段。
 - `src/main/java/dev/example/eventsourcing/mybatis/`
   - `EventMapper`、`MyBatisEventStore`、`EventRow`。
 - `src/main/resources/mapper/eventsourcing/EventMapper.xml`
@@ -208,7 +205,7 @@ command
 mvn test
 ```
 
-- 单元测试不需要数据库，覆盖聚合、事件重放、事件注册、状态机、乐观并发、事件发布等。
+- 单元测试不需要数据库，覆盖聚合、事件重放、事件类型与 JSON 编解码、状态机、乐观并发、事件发布等。
 - 集成测试用 Testcontainers 启动 PostgreSQL，覆盖 MyBatis 事件存储、投影、跨聚合事务和 HTTP 接口。
 - 没有 Docker 时，集成测试会被跳过，其余测试仍会运行。
 - 使用 Colima 时，Testcontainers 可能需要显式指定 Docker socket：
@@ -242,7 +239,7 @@ mvn test
 src/main/java/dev/example/
 ├── AccountEventSourcingApplication.java
 ├── eventsourcing/                     # 事件溯源核心
-│   ├── EventType / DomainEvent / EventEnvelope / EventRegistry
+│   ├── EventType / DomainEvent / EventEnvelope
 │   ├── EventSourcedAggregate / AggregateState
 │   ├── EventStore / EventSourcedRepository
 │   ├── StateMachine / Transition / StateTransitionResolver

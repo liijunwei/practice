@@ -6,6 +6,7 @@ import dev.example.account.debithold.DebitHold;
 import dev.example.account.debithold.DebitHoldRepository;
 import dev.example.account.debithold.DebitHoldStatus;
 import dev.example.account.events.AccountCreated;
+import dev.example.account.events.AccountEventType;
 import dev.example.eventsourcing.exception.AggregateNotFoundException;
 import dev.example.eventsourcing.EventEnvelope;
 import dev.example.eventsourcing.EventStore;
@@ -230,7 +231,7 @@ class AccountEventSourcingIntegrationTest {
                 aggregateId,
                 2,
                 null,
-                AccountCreated.EVENT_TYPE,
+                AccountEventType.ACCOUNT_CREATED,
                 new AccountCreated(BigDecimal.TEN),
                 Instant.now().getEpochSecond());
 

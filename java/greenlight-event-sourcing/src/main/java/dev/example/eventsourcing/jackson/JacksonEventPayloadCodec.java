@@ -3,9 +3,7 @@ package dev.example.eventsourcing.jackson;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.example.eventsourcing.DomainEvent;
-import dev.example.eventsourcing.EventRegistry;
 import dev.example.eventsourcing.exception.EventSerializationException;
-import dev.example.eventsourcing.EventType;
 
 import java.util.Objects;
 
@@ -15,11 +13,9 @@ import java.util.Objects;
  */
 public final class JacksonEventPayloadCodec {
 
-    private final EventRegistry registry;
     private final ObjectMapper objectMapper;
 
-    public JacksonEventPayloadCodec(EventRegistry registry, ObjectMapper objectMapper) {
-        this.registry = Objects.requireNonNull(registry, "registry");
+    public JacksonEventPayloadCodec(ObjectMapper objectMapper) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
     }
 
@@ -32,19 +28,12 @@ public final class JacksonEventPayloadCodec {
         }
     }
 
-    public DomainEvent decode(EventType eventType, String payload) {
-        Objects.requireNonNull(eventType, "eventType");
+    public DomainEvent decode(String payload) {
         Objects.requireNonNull(payload, "payload");
-        Class<? extends DomainEvent> eventClass = registry.classOf(eventType);
         try {
-            DomainEvent event = objectMapper.readValue(payload, eventClass);
-            if (!eventType.equals(event.eventType())) {
-                throw new EventSerializationException(
-                        "payload type " + event.eventType() + " does not match column type " + eventType, null);
-            }
-            return event;
+            return objectMapper.readValue(payload, DomainEvent.class);
         } catch (JsonProcessingException cause) {
-            throw new EventSerializationException("failed to deserialize event " + eventType, cause);
+            throw new EventSerializationException("failed to deserialize event payload", cause);
         }
     }
 }

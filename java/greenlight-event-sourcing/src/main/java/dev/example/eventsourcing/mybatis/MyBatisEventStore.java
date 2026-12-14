@@ -2,9 +2,9 @@ package dev.example.eventsourcing.mybatis;
 
 import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventEnvelope;
-import dev.example.eventsourcing.EventRegistry;
 import dev.example.eventsourcing.EventStore;
 import dev.example.eventsourcing.EventType;
+import dev.example.eventsourcing.exception.EventSerializationException;
 import dev.example.eventsourcing.exception.EventVersionConflictException;
 import dev.example.eventsourcing.jackson.JacksonEventPayloadCodec;
 import org.springframework.dao.DuplicateKeyException;
@@ -21,15 +21,12 @@ import java.util.UUID;
 public class MyBatisEventStore implements EventStore {
 
     private final EventMapper mapper;
-    private final EventRegistry registry;
     private final JacksonEventPayloadCodec codec;
 
     public MyBatisEventStore(
             EventMapper mapper,
-            EventRegistry registry,
             JacksonEventPayloadCodec codec) {
         this.mapper = Objects.requireNonNull(mapper, "mapper");
-        this.registry = Objects.requireNonNull(registry, "registry");
         this.codec = Objects.requireNonNull(codec, "codec");
     }
 
@@ -90,8 +87,14 @@ public class MyBatisEventStore implements EventStore {
     }
 
     private EventEnvelope toEnvelope(EventRow row) {
-        EventType eventType = registry.typeOf(row.eventType());
-        DomainEvent payload = codec.decode(eventType, row.payload());
+        DomainEvent payload = codec.decode(row.payload());
+        EventType eventType = payload.eventType();
+        if (!eventType.code().equals(row.eventType())) {
+            throw new EventSerializationException(
+                    "event type mismatch: column=" + row.eventType()
+                            + ", payload=" + eventType.code(),
+                    null);
+        }
         return new EventEnvelope(
                 row.aggregateType(),
                 UUID.fromString(row.aggregateId()),
