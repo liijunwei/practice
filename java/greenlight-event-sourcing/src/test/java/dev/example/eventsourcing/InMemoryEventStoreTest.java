@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InMemoryEventStoreTest {
 
-    private static final Instant NOW = Instant.parse("2026-01-02T03:04:05Z");
+    private static final long NOW = Instant.parse("2026-01-02T03:04:05Z").getEpochSecond();
 
     @Test
     void loadsFromInclusiveVersion() {

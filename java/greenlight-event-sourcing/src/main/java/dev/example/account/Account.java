@@ -9,7 +9,6 @@ import dev.example.eventsourcing.EventSourcedAggregate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -24,8 +23,8 @@ public final class Account implements EventSourcedAggregate {
     private BigDecimal balance = BigDecimal.ZERO;
     private BigDecimal available = BigDecimal.ZERO;
     private BigDecimal pending = BigDecimal.ZERO;
-    private Instant createdAt;
-    private Instant updatedAt;
+    private long ctime;
+    private long utime;
 
     private Account(UUID aggregateId, Clock clock) {
         this.state = new AggregateState(aggregateId, TYPE, clock);
@@ -74,12 +73,12 @@ public final class Account implements EventSourcedAggregate {
         return pending;
     }
 
-    public Instant createdAt() {
-        return createdAt;
+    public long ctime() {
+        return ctime;
     }
 
-    public Instant updatedAt() {
-        return updatedAt;
+    public long utime() {
+        return utime;
     }
 
     @Override
@@ -93,13 +92,13 @@ public final class Account implements EventSourcedAggregate {
             balance = created.initialBalance();
             available = created.initialBalance();
             pending = BigDecimal.ZERO;
-            createdAt = envelope.createdAt();
-            updatedAt = envelope.createdAt();
+            ctime = envelope.ctime();
+            utime = envelope.ctime();
         } else if (event instanceof BalanceChanged changed) {
             available = available.add(changed.availableDelta());
             pending = pending.add(changed.pendingDelta());
             balance = balance.add(changed.availableDelta()).add(changed.pendingDelta());
-            updatedAt = envelope.createdAt();
+            utime = envelope.ctime();
         } else {
             throw new IllegalArgumentException("unsupported account event: " + event.eventType());
         }

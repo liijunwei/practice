@@ -3,7 +3,6 @@ package dev.example.account.web;
 import dev.example.account.AccountView;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.UUID;
 
 public record AccountResponse(
@@ -12,8 +11,8 @@ public record AccountResponse(
         BigDecimal available,
         BigDecimal pending,
         int version,
-        Instant createdAt,
-        Instant updatedAt) {
+        long ctime,
+        long utime) {
 
     public static AccountResponse from(AccountView account) {
         return new AccountResponse(
@@ -22,7 +21,7 @@ public record AccountResponse(
                 account.available(),
                 account.pending(),
                 account.version(),
-                account.createdAt(),
-                account.updatedAt());
+                account.ctime(),
+                account.utime());
     }
 }

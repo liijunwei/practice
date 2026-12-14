@@ -13,7 +13,6 @@ import dev.example.eventsourcing.Transition;
 
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -43,8 +42,8 @@ public final class DebitHold implements EventSourcedAggregate, StateMachine<Debi
     private DebitHoldStatus status = DebitHoldStatus.NEW;
     private UUID accountId;
     private BigDecimal amount;
-    private Instant createdAt;
-    private Instant updatedAt;
+    private long ctime;
+    private long utime;
 
     private DebitHold(UUID aggregateId, Clock clock) {
         this.state = new AggregateState(aggregateId, TYPE, clock);
@@ -86,12 +85,12 @@ public final class DebitHold implements EventSourcedAggregate, StateMachine<Debi
         return amount;
     }
 
-    public Instant createdAt() {
-        return createdAt;
+    public long ctime() {
+        return ctime;
     }
 
-    public Instant updatedAt() {
-        return updatedAt;
+    public long utime() {
+        return utime;
     }
 
     @Override
@@ -106,10 +105,10 @@ public final class DebitHold implements EventSourcedAggregate, StateMachine<Debi
         if (event instanceof DebitHoldCreated created) {
             accountId = created.accountId();
             amount = created.amount();
-            createdAt = envelope.createdAt();
-            updatedAt = envelope.createdAt();
+            ctime = envelope.ctime();
+            utime = envelope.ctime();
         } else if (event instanceof DebitHoldReturned || event instanceof DebitHoldReleased) {
-            updatedAt = envelope.createdAt();
+            utime = envelope.ctime();
         } else {
             throw new IllegalArgumentException("unsupported debit hold event: " + event.eventType());
         }

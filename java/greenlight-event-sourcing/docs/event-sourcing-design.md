@@ -71,10 +71,10 @@ public record EventEnvelope(
         UUID parentId,        // 可选：导致该事件的另一个聚合
         EventType eventType,
         DomainEvent payload,
-        Instant createdAt) { ... }
+        long ctime) { ... }
 ```
 
-只有 `payload` 被序列化到 `events.payload`；`version`、`parent_id`、`created_at` 等由事件存储列保存。
+只有 `payload` 被序列化到 `events.payload`；`version`、`parent_id`、`ctime` 等由事件存储列保存。`ctime`/`utime` 都是 Unix timestamp，单位为秒。
 
 构造信封时会校验 `eventType` 与 `payload.eventType()` 一致。`parentId` 用于审计上下文，例如 `debit_hold.created` 指向对应账户；领域事件本身仍携带业务字段。
 
@@ -251,7 +251,7 @@ CREATE TABLE events (
     parent_id      UUID,
     event_type     VARCHAR(100) NOT NULL,
     payload        JSONB        NOT NULL,
-    created_at     TIMESTAMPTZ  NOT NULL,
+    ctime          BIGINT       NOT NULL,
     PRIMARY KEY (aggregate_id, version)
 );
 ```
@@ -260,7 +260,7 @@ CREATE TABLE events (
 
 `MyBatisEventStore.append` 自身也标注了 `@Transactional`，保证直接调用事件存储时整批 INSERT 仍然是原子的。但“事件发布 + 投影更新”的原子性依赖外层事务，因此仓储的 `save` 方法同样标注 `@Transactional`；应用服务在跨聚合命令上再提供一个更大的事务边界。
 
-MyBatis 映射行模型（`EventRow`、`AccountRow`）使用显式 XML result map，UUID 列以字符串形式穿过 JDBC 边界，时间使用 `OffsetDateTime`，避免依赖隐式类型转换。
+MyBatis 映射行模型（`EventRow`、`AccountRow`）使用显式 XML result map，UUID 列以字符串形式穿过 JDBC 边界，时间列使用 Unix timestamp（秒，BIGINT）并以 `Long` 映射，避免依赖隐式类型转换。
 
 ### 5.3 InMemoryEventStore
 
@@ -399,7 +399,7 @@ MyBatis 只负责数据库映射；事件注册、版本规则和聚合行为仍
 示例：
 
 ```java
-public record AccountFrozen(Instant frozenAt) implements DomainEvent {
+public record AccountFrozen(long ctime) implements DomainEvent {
     public static final EventType EVENT_TYPE = EventType.of("account.frozen");
 
     @Override

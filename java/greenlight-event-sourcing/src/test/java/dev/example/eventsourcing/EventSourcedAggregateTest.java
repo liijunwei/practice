@@ -33,7 +33,7 @@ class EventSourcedAggregateTest {
         assertEquals(2, changes.get(1).version());
         assertEquals(CounterAggregate.TYPE, changes.get(0).aggregateType());
         assertEquals(id, changes.get(0).aggregateId());
-        assertEquals(CLOCK.instant(), changes.get(0).createdAt());
+        assertEquals(CLOCK.instant().getEpochSecond(), changes.get(0).ctime());
         assertNull(changes.get(0).parentId());
         assertEquals(CounterAggregate.OPENED, changes.get(0).eventType());
         assertEquals(CounterAggregate.INCREMENTED, changes.get(1).eventType());
@@ -88,6 +88,6 @@ class EventSourcedAggregateTest {
 
     private static EventEnvelope envelope(UUID id, int version, EventType type, DomainEvent payload) {
         return new EventEnvelope(
-                CounterAggregate.TYPE, id, version, null, type, payload, CLOCK.instant());
+                CounterAggregate.TYPE, id, version, null, type, payload, CLOCK.instant().getEpochSecond());
     }
 }

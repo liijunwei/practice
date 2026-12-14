@@ -69,6 +69,9 @@ class AccountEventSourcingIntegrationTest {
 
         assertEquals(1, account.version());
         assertEquals(0, new BigDecimal("100").compareTo(account.balance()));
+        assertTrue(account.ctime() > 1_000_000_000L);
+        assertTrue(account.ctime() < 10_000_000_000L);
+        assertEquals(account.ctime(), account.utime());
         assertEquals(1, eventCount(account.id()));
         assertEquals(1L, rowCount("accounts", account.id()));
 
@@ -172,6 +175,9 @@ class AccountEventSourcingIntegrationTest {
                 .andExpect(header().exists(HttpHeaders.LOCATION))
                 .andExpect(jsonPath("$.balance").value(100))
                 .andExpect(jsonPath("$.available").value(100))
+                .andExpect(jsonPath("$.ctime").isNumber())
+                .andExpect(jsonPath("$.utime").isNumber())
+                .andExpect(jsonPath("$.created_at").doesNotExist())
                 .andReturn();
         JsonNode body = objectMapper.readTree(created.getResponse().getContentAsString());
         String accountId = body.get("id").asText();
@@ -183,6 +189,8 @@ class AccountEventSourcingIntegrationTest {
                 .andExpect(jsonPath("$.account_id").value(accountId))
                 .andExpect(jsonPath("$.amount").value(30.5))
                 .andExpect(jsonPath("$.status").value("created"))
+                .andExpect(jsonPath("$.ctime").isNumber())
+                .andExpect(jsonPath("$.utime").isNumber())
                 .andReturn();
         String holdId = objectMapper.readTree(holdCreated.getResponse().getContentAsString())
                 .get("id").asText();
@@ -224,7 +232,7 @@ class AccountEventSourcingIntegrationTest {
                 null,
                 AccountCreated.EVENT_TYPE,
                 new AccountCreated(BigDecimal.TEN),
-                Instant.now());
+                Instant.now().getEpochSecond());
 
         assertThrows(EventVersionConflictException.class,
                 () -> eventStore.append(Account.TYPE, List.of(gap)));

@@ -9,9 +9,6 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -51,8 +48,8 @@ public class AccountProjection {
                     created.initialBalance(),
                     created.initialBalance(),
                     BigDecimal.ZERO,
-                    offsetDateTime(event.createdAt()),
-                    offsetDateTime(event.createdAt()),
+                    event.ctime(),
+                    event.ctime(),
                     event.version());
             if (inserted != 1) {
                 throw new IllegalStateException("failed to insert account projection");
@@ -64,7 +61,7 @@ public class AccountProjection {
                     changed.pendingDelta(),
                     event.version() - 1,
                     event.version(),
-                    offsetDateTime(event.createdAt()));
+                    event.ctime());
             if (updated != 1) {
                 throw new IllegalStateException(
                         "account projection is out of sync at version " + event.version());
@@ -90,7 +87,4 @@ public class AccountProjection {
         }
     }
 
-    private static OffsetDateTime offsetDateTime(Instant instant) {
-        return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
-    }
 }

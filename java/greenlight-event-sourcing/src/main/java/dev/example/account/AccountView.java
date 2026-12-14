@@ -3,7 +3,6 @@ package dev.example.account;
 import dev.example.account.persistence.AccountRow;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -15,8 +14,8 @@ public record AccountView(
         BigDecimal available,
         BigDecimal pending,
         int version,
-        Instant createdAt,
-        Instant updatedAt) {
+        long ctime,
+        long utime) {
 
     public static AccountView from(AccountRow row) {
         return new AccountView(
@@ -25,7 +24,7 @@ public record AccountView(
                 row.available(),
                 row.pending(),
                 row.version(),
-                row.createdAt().toInstant(),
-                row.updatedAt().toInstant());
+                row.ctime(),
+                row.utime());
     }
 }

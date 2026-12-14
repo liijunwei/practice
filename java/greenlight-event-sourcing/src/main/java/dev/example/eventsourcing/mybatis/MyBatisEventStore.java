@@ -9,8 +9,6 @@ import dev.example.eventsourcing.jackson.JacksonEventPayloadCodec;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -78,7 +76,7 @@ public class MyBatisEventStore implements EventStore {
                         event.parentId() == null ? null : event.parentId().toString(),
                         event.eventType().value(),
                         codec.encode(event.payload()),
-                        OffsetDateTime.ofInstant(event.createdAt(), ZoneOffset.UTC));
+                        event.ctime());
             } catch (DuplicateKeyException cause) {
                 throw new EventVersionConflictException(event.aggregateId(), event.version(), cause);
             }
@@ -95,6 +93,6 @@ public class MyBatisEventStore implements EventStore {
                 row.parentId() == null ? null : UUID.fromString(row.parentId()),
                 eventType,
                 payload,
-                row.createdAt().toInstant());
+                row.ctime());
     }
 }

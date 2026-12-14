@@ -10,8 +10,8 @@
             <arg column="balance" javaType="java.math.BigDecimal"/>
             <arg column="available" javaType="java.math.BigDecimal"/>
             <arg column="pending" javaType="java.math.BigDecimal"/>
-            <arg column="created_at" javaType="java.time.OffsetDateTime"/>
-            <arg column="updated_at" javaType="java.time.OffsetDateTime"/>
+            <arg column="ctime" javaType="java.lang.Long"/>
+            <arg column="utime" javaType="java.lang.Long"/>
             <arg column="version" javaType="int"/>
         </constructor>
     </resultMap>
@@ -21,8 +21,8 @@
                balance,
                available,
                pending,
-               created_at,
-               updated_at,
+               ctime,
+               utime,
                version
         FROM accounts
         WHERE id = CAST(#{id} AS uuid)
@@ -36,13 +36,13 @@
     </select>
 
     <insert id="insert">
-        INSERT INTO accounts (id, balance, available, pending, created_at, updated_at, version)
+        INSERT INTO accounts (id, balance, available, pending, ctime, utime, version)
         VALUES (CAST(#{id} AS uuid),
                 #{balance},
                 #{available},
                 #{pending},
-                #{createdAt},
-                #{updatedAt},
+                #{ctime},
+                #{utime},
                 #{version})
     </insert>
 
@@ -52,7 +52,7 @@
             available = available + #{availableDelta},
             pending = pending + #{pendingDelta},
             version = #{newVersion},
-            updated_at = #{updatedAt}
+            utime = #{utime}
         WHERE id = CAST(#{id} AS uuid)
           AND version = #{expectedVersion}
     </update>

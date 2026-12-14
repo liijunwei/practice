@@ -3,7 +3,6 @@ package dev.example.account.web;
 import dev.example.account.debithold.DebitHold;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.UUID;
 
 public record DebitHoldResponse(
@@ -12,8 +11,8 @@ public record DebitHoldResponse(
         BigDecimal amount,
         String status,
         int version,
-        Instant createdAt,
-        Instant updatedAt) {
+        long ctime,
+        long utime) {
 
     public static DebitHoldResponse from(DebitHold hold) {
         return new DebitHoldResponse(
@@ -22,7 +21,7 @@ public record DebitHoldResponse(
                 hold.amount(),
                 hold.status().name().toLowerCase(),
                 hold.version(),
-                hold.createdAt(),
-                hold.updatedAt());
+                hold.ctime(),
+                hold.utime());
     }
 }

@@ -1,6 +1,5 @@
 package dev.example.eventsourcing;
 
-import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -17,7 +16,7 @@ import java.util.UUID;
  * @param parentId      optional id of another aggregate that caused the event
  * @param eventType     type of the payload
  * @param payload       immutable domain event
- * @param createdAt     time the event happened
+ * @param ctime         Unix timestamp in seconds when the event was created
  */
 public record EventEnvelope(
         String aggregateType,
@@ -26,7 +25,7 @@ public record EventEnvelope(
         UUID parentId,
         EventType eventType,
         DomainEvent payload,
-        Instant createdAt
+        long ctime
 ) {
 
     public EventEnvelope {
@@ -34,7 +33,6 @@ public record EventEnvelope(
         Objects.requireNonNull(aggregateId, "aggregateId");
         Objects.requireNonNull(eventType, "eventType");
         Objects.requireNonNull(payload, "payload");
-        Objects.requireNonNull(createdAt, "createdAt");
         if (aggregateType.isBlank()) {
             throw new IllegalArgumentException("aggregateType must not be blank");
         }

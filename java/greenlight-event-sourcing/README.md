@@ -54,6 +54,8 @@ ACCOUNT_ID=$(curl -s -X POST http://localhost:4000/api/account \
 curl -s "http://localhost:4000/api/account?id=$ACCOUNT_ID" | jq
 ```
 
+账户和冻结的响应时间字段统一为 `ctime` / `utime` 的 Unix timestamp（秒）。
+
 创建一个 30 的 `debit_hold`：
 
 ```sh
@@ -80,7 +82,7 @@ version   = 2
 docker compose exec -T postgres psql -U account -d account_event_sourcing -c \
   "SELECT aggregate_type, aggregate_id, version, parent_id, event_type, payload
    FROM events
-   ORDER BY created_at, version;"
+   ORDER BY ctime, version;"
 ```
 
 ## 工作方式
@@ -125,7 +127,7 @@ command
 1. 在 `src/main/java/dev/example/account/events/` 新建事件 record，实现 `DomainEvent`，并提供 `EVENT_TYPE`：
 
    ```java
-   public record AccountClosed(Instant closedAt) implements DomainEvent {
+   public record AccountClosed(long ctime) implements DomainEvent {
        public static final EventType EVENT_TYPE = EventType.of("account.closed");
 
        @Override

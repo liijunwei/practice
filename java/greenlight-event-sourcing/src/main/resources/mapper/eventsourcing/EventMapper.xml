@@ -12,7 +12,7 @@
             <arg column="parent_id" javaType="java.lang.String"/>
             <arg column="event_type" javaType="java.lang.String"/>
             <arg column="payload" javaType="java.lang.String"/>
-            <arg column="created_at" javaType="java.time.OffsetDateTime"/>
+            <arg column="ctime" javaType="java.lang.Long"/>
         </constructor>
     </resultMap>
 
@@ -23,7 +23,7 @@
                parent_id::text AS parent_id,
                event_type,
                payload::text AS payload,
-               created_at
+               ctime
         FROM events
         WHERE aggregate_id = CAST(#{aggregateId} AS uuid)
           AND version &gt;= #{fromVersion}
@@ -38,7 +38,7 @@
 
     <insert id="insert">
         INSERT INTO events (aggregate_type, aggregate_id, version, parent_id,
-                            event_type, payload, created_at)
+                            event_type, payload, ctime)
         VALUES (#{aggregateType},
                 CAST(#{aggregateId} AS uuid),
                 #{version},
@@ -48,7 +48,7 @@
                 </choose>,
                 #{eventType},
                 CAST(#{payload} AS jsonb),
-                #{createdAt})
+                #{ctime})
     </insert>
 
 </mapper>

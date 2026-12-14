@@ -4,7 +4,6 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.math.BigDecimal;
-import java.time.OffsetDateTime;
 
 @Mapper
 public interface AccountMapper {
@@ -22,8 +21,8 @@ public interface AccountMapper {
             @Param("balance") BigDecimal balance,
             @Param("available") BigDecimal available,
             @Param("pending") BigDecimal pending,
-            @Param("createdAt") OffsetDateTime createdAt,
-            @Param("updatedAt") OffsetDateTime updatedAt,
+            @Param("ctime") long ctime,
+            @Param("utime") long utime,
             @Param("version") int version);
 
     int applyBalanceChange(
@@ -32,5 +31,5 @@ public interface AccountMapper {
             @Param("pendingDelta") BigDecimal pendingDelta,
             @Param("expectedVersion") int expectedVersion,
             @Param("newVersion") int newVersion,
-            @Param("updatedAt") OffsetDateTime updatedAt);
+            @Param("utime") long utime);
 }

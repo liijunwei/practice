@@ -1,7 +1,6 @@
 package dev.example.eventsourcing;
 
 import java.time.Clock;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -62,7 +61,7 @@ public final class AggregateState {
                 parentId,
                 event.eventType(),
                 event,
-                Instant.now(clock));
+                clock.instant().getEpochSecond());
     }
 
     void record(EventEnvelope envelope) {
