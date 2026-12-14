@@ -1,0 +1,25 @@
+package dev.example.greenlight.eventsourcing.example.debithold;
+
+import dev.example.greenlight.eventsourcing.EventType;
+
+import java.math.BigDecimal;
+import java.util.Objects;
+import java.util.UUID;
+
+public record DebitHoldCreated(UUID accountId, BigDecimal amount) implements DebitHoldEvent {
+
+    public static final EventType EVENT_TYPE = EventType.of("debit_hold.created");
+
+    public DebitHoldCreated {
+        Objects.requireNonNull(accountId, "accountId");
+        Objects.requireNonNull(amount, "amount");
+        if (amount.signum() <= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
+    }
+
+    @Override
+    public EventType eventType() {
+        return EVENT_TYPE;
+    }
+}

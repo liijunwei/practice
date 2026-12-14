@@ -1,0 +1,23 @@
+server:
+  port: ${GREENLIGHT_PORT:4000}
+
+spring:
+  application:
+    name: greenlight-api
+  datasource:
+    url: ${GREENLIGHT_DB_URL:jdbc:postgresql://localhost:55432/greenlight}
+    username: ${GREENLIGHT_DB_USERNAME:greenlight}
+    password: ${GREENLIGHT_DB_PASSWORD:123}
+    hikari:
+      maximum-pool-size: ${GREENLIGHT_DB_MAX_OPEN_CONNS:25}
+      minimum-idle: ${GREENLIGHT_DB_MIN_IDLE_CONNS:5}
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    serialization:
+      write-dates-as-timestamps: false
+    generator:
+      write-bigdecimal-as-plain: true
