@@ -22,6 +22,12 @@ docker compose up -d
 mvn spring-boot:run
 ```
 
+Compose 默认使用 `postgres:17`；如果本机已有其他版本或无法拉取 17，可以在项目根目录的 `.env` 中覆盖，例如：
+
+```sh
+POSTGRES_IMAGE=postgres:15
+```
+
 健康检查：
 
 ```sh
