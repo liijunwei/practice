@@ -1,8 +1,10 @@
 package dev.example.greenlight.eventsourcing.example;
 
 import dev.example.greenlight.eventsourcing.EventStore;
+import dev.example.greenlight.eventsourcing.EventEnvelope;
 import dev.example.greenlight.eventsourcing.EventVersionConflictException;
 import dev.example.greenlight.eventsourcing.example.account.Account;
+import dev.example.greenlight.eventsourcing.example.account.AccountCreated;
 import dev.example.greenlight.eventsourcing.example.account.AccountRepository;
 import dev.example.greenlight.eventsourcing.example.debithold.DebitHold;
 import dev.example.greenlight.eventsourcing.example.debithold.DebitHoldRepository;
@@ -24,6 +26,8 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -202,6 +206,23 @@ class EventsourcingExampleIntegrationTest {
         assertEquals(1, eventStore.load(account.aggregateId(), 2).size());
         assertEquals(2, eventStore.load(account.aggregateId(), 1).size());
         assertTrue(eventStore.load(account.aggregateId(), 3).isEmpty());
+    }
+
+    @Test
+    void jdbcStoreRejectsVersionGaps() {
+        UUID aggregateId = UUID.randomUUID();
+        EventEnvelope gap = new EventEnvelope(
+                Account.TYPE,
+                aggregateId,
+                2,
+                null,
+                AccountCreated.EVENT_TYPE,
+                new AccountCreated(BigDecimal.TEN),
+                Instant.now());
+
+        assertThrows(EventVersionConflictException.class,
+                () -> eventStore.append(Account.TYPE, List.of(gap)));
+        assertTrue(eventStore.load(aggregateId, 0).isEmpty());
     }
 
     private long eventCount(UUID aggregateId) {

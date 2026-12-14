@@ -89,6 +89,18 @@ public final class JdbcEventStore implements EventStore {
         }
 
         transactions.inTransaction(() -> {
+            Integer currentVersion = jdbc.queryForObject(
+                    "SELECT COALESCE(MAX(version), 0) FROM events WHERE aggregate_id = ?",
+                    Integer.class,
+                    aggregateId);
+            int expectedVersion = (currentVersion == null ? 0 : currentVersion) + 1;
+            for (EventEnvelope event : events) {
+                if (event.version() != expectedVersion) {
+                    throw new EventVersionConflictException(event.aggregateId(), event.version());
+                }
+                expectedVersion++;
+            }
+
             for (EventEnvelope event : events) {
                 try {
                     jdbc.update(

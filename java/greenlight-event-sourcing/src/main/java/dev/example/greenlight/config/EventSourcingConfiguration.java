@@ -1,6 +1,8 @@
 package dev.example.greenlight.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import dev.example.greenlight.eventsourcing.EventRegistry;
 import dev.example.greenlight.eventsourcing.EventStore;
 import dev.example.greenlight.eventsourcing.TransactionRunner;
@@ -40,7 +42,14 @@ public class EventSourcingConfiguration {
 
     @Bean
     public JacksonEventPayloadCodec eventPayloadCodec(EventRegistry registry, ObjectMapper objectMapper) {
-        return new JacksonEventPayloadCodec(registry, objectMapper);
+        // Event payload JSON is part of the persisted contract, so its naming
+        // and number rendering are pinned here instead of depending on the web
+        // layer's Jackson settings.
+        ObjectMapper eventMapper = objectMapper.copy()
+                .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+                .enable(SerializationFeature.WRITE_BIGDECIMAL_AS_PLAIN);
+        return new JacksonEventPayloadCodec(registry, eventMapper);
     }
 
     @Bean
