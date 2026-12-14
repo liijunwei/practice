@@ -113,19 +113,19 @@ command
 
 ## 新增事件与状态迁移
 
-这是扩展本项目时最重要的部分。当前有两套事件层级：
+这是扩展本项目时最重要的部分。事件通过 package 分组，而不是通过中间事件接口划分；`DomainEvent` 是唯一的公共事件契约。
 
-- 账户事件：`src/main/java/dev/example/account/` 下的 `AccountEvent` 及其实现。
-- 冻结事件：`src/main/java/dev/example/account/debithold/` 下的 `DebitHoldEvent` 及其实现。
+- 账户事件在 `src/main/java/dev/example/account/`。
+- 冻结事件在 `src/main/java/dev/example/account/debithold/`。
 
 ### 新增 account 事件
 
 以新增 `account.closed` 为例：
 
-1. 在 `src/main/java/dev/example/account/` 新建事件 record，实现 `AccountEvent`，并提供 `EVENT_TYPE`：
+1. 在 `src/main/java/dev/example/account/` 新建事件 record，实现 `DomainEvent`，并提供 `EVENT_TYPE`：
 
    ```java
-   public record AccountClosed(Instant closedAt) implements AccountEvent {
+   public record AccountClosed(Instant closedAt) implements DomainEvent {
        public static final EventType EVENT_TYPE = EventType.of("account.closed");
 
        @Override
@@ -135,24 +135,23 @@ command
    }
    ```
 
-2. 在 `AccountEvent.java` 的 `permits` 列表中加上 `AccountClosed`。
-3. 在 `src/main/java/dev/example/config/EventSourcingConfiguration.java` 的 `eventRegistry()` 中注册：
+2. 在 `src/main/java/dev/example/config/EventSourcingConfiguration.java` 的 `eventRegistry()` 中注册：
 
    ```java
    .register(AccountClosed.EVENT_TYPE, AccountClosed.class)
    ```
 
-4. 在 `Account.java` 的 `apply(DomainEvent, EventEnvelope)` 中处理该事件，修改账户状态。
-5. 如果该事件改变 `accounts` 读模型，在 `AccountProjection.java` 的 `on(EventEnvelope)` 中增加处理。
-6. 在 `Account` 上增加相应的命令方法（通过 `emit(...)` 产生事件）。
-7. 添加测试。`ExampleEventRegistrationTest` 会检查 `AccountEvent` 的所有 sealed 子类是否都已在注册表中登记；忘记第 2/3 步会失败。
+3. 在 `Account.java` 的 `apply(DomainEvent, EventEnvelope)` 中处理该事件，修改账户状态。
+4. 如果该事件改变 `accounts` 读模型，在 `AccountProjection.java` 的 `on(EventEnvelope)` 中增加处理。
+5. 在 `Account` 上增加相应的命令方法（通过 `emit(...)` 产生事件）。
+6. 添加测试。`ExampleEventRegistrationTest` 会扫描 `dev.example.account` 包中实现 `DomainEvent` 的类，检查它们是否都已在注册表中登记；忘记第 2 步会失败。
 
 ### 新增 debit_hold 事件和状态迁移
 
 以新增 `EXPIRED` 状态为例，涉及四个位置：
 
 1. **状态**：在 `src/main/java/dev/example/account/debithold/DebitHoldStatus.java` 增加枚举值。
-2. **事件**：在 `src/main/java/dev/example/account/debithold/` 新建事件 record，并在 `DebitHoldEvent.java` 的 `permits` 列表中声明。
+2. **事件**：在 `src/main/java/dev/example/account/debithold/` 新建事件 record，实现 `DomainEvent`。
 3. **注册**：在 `EventSourcingConfiguration.eventRegistry()` 中注册事件类型。
 4. **状态迁移**：在 `src/main/java/dev/example/account/debithold/DebitHold.java` 的 `TRANSITIONS` 中增加边：
 
@@ -175,7 +174,7 @@ command
 
 **一句话总结**：
 
-- 新事件：事件 record + `permits` 列表 + `EventSourcingConfiguration.eventRegistry()` + 聚合的 `apply`，需要时再更新投影监听器。
+- 新事件：事件 record（实现 `DomainEvent`）+ `EventSourcingConfiguration.eventRegistry()` + 聚合的 `apply`，需要时再更新投影监听器。
 - 新状态迁移：`DebitHoldStatus` + `DebitHold.TRANSITIONS`，并在同一聚合的 `apply` 中处理事件。
 - 账户目前没有状态机；如果以后需要，给 `Account` 实现 `StateMachine<AccountStatus>`，方式与 `DebitHold` 相同。
 
@@ -241,7 +240,7 @@ src/main/java/dev/example/
 │   ├── mybatis/                       # MyBatis 事件存储实现
 │   └── inmemory/                      # 内存事件存储（测试用）
 ├── account/                           # 唯一示例领域
-│   ├── Account / AccountEvent / AccountCreated / BalanceChanged
+│   ├── Account / AccountCreated / BalanceChanged
 │   ├── AccountProjection               # 读取账户事件并更新读模型
 │   ├── AccountRepository / AccountService
 │   ├── persistence/                    # AccountMapper / AccountRow

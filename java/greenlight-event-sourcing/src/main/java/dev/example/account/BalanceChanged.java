@@ -1,11 +1,12 @@
 package dev.example.account;
 
+import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventType;
 
 import java.math.BigDecimal;
 import java.util.Objects;
 
-public record BalanceChanged(BigDecimal availableDelta, BigDecimal pendingDelta) implements AccountEvent {
+public record BalanceChanged(BigDecimal availableDelta, BigDecimal pendingDelta) implements DomainEvent {
 
     public static final EventType EVENT_TYPE = EventType.of("account.balance_changed");
 

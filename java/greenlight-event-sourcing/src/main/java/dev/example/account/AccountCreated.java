@@ -6,7 +6,7 @@ import dev.example.eventsourcing.EventType;
 import java.math.BigDecimal;
 import java.util.Objects;
 
-public record AccountCreated(BigDecimal initialBalance) implements AccountEvent {
+public record AccountCreated(BigDecimal initialBalance) implements DomainEvent {
 
     public static final EventType EVENT_TYPE = EventType.of("account.created");
 

@@ -45,7 +45,7 @@ public interface DomainEvent {
 每个事件 record 自带静态 `EVENT_TYPE`：
 
 ```java
-public record AccountCreated(BigDecimal initialBalance) implements AccountEvent {
+public record AccountCreated(BigDecimal initialBalance) implements DomainEvent {
     public static final EventType EVENT_TYPE = EventType.of("account.created");
 
     @Override
@@ -54,6 +54,8 @@ public record AccountCreated(BigDecimal initialBalance) implements AccountEvent 
     }
 }
 ```
+
+事件按 package 分组，不再为每个聚合定义中间事件接口；`DomainEvent` 是唯一的公共事件契约。
 
 ### 2.2 EventEnvelope
 
@@ -91,7 +93,7 @@ public EventRegistry eventRegistry() {
 }
 ```
 
-所有持久化事件都必须在这里注册。`ExampleEventRegistrationTest` 会遍历 `AccountEvent` 和 `DebitHoldEvent` 的 sealed 子类，检查是否都登记在注册表中，因此新增事件若漏掉注册步骤会直接导致测试失败。
+所有持久化事件都必须在这里注册。`ExampleEventRegistrationTest` 会扫描 `dev.example.account` 包（包含子包）中实现 `DomainEvent` 的类，检查它们是否都登记在注册表中，因此新增事件若漏掉注册步骤会直接导致测试失败。
 
 `JacksonEventPayloadCodec` 负责把事件 payload 编解码为 JSON。它使用独立配置的 `ObjectMapper`，事件字段命名固定在事件基础设施中，不依赖 Web 层 Jackson 设置。
 
@@ -385,18 +387,17 @@ MyBatis 只负责数据库映射；事件注册、版本规则和聚合行为仍
 
 ### 9.1 新增 account 事件
 
-1. 在 `src/main/java/dev/example/account/` 中新增 record，实现 `AccountEvent`，包含 `EVENT_TYPE` 和 `eventType()`。
-2. 把新类加入 `AccountEvent.java` 的 `permits` 列表。
-3. 在 `EventSourcingConfiguration.eventRegistry()` 中注册新的 `EventType` 和类。
-4. 在 `Account.apply(DomainEvent, EventEnvelope)` 中处理事件并修改状态。
-5. 在 `Account` 中增加命令方法，用 `emit(...)` 发出该事件。
-6. 如果它改变 `accounts` 读模型，在 `AccountProjection.on(...)` 中增加相应分支。
-7. 添加测试。`ExampleEventRegistrationTest` 会检查 sealed 子类是否已注册。
+1. 在 `src/main/java/dev/example/account/` 中新增 record，实现 `DomainEvent`，包含 `EVENT_TYPE` 和 `eventType()`。
+2. 在 `EventSourcingConfiguration.eventRegistry()` 中注册新的 `EventType` 和类。
+3. 在 `Account.apply(DomainEvent, EventEnvelope)` 中处理事件并修改状态。
+4. 在 `Account` 中增加命令方法，用 `emit(...)` 发出该事件。
+5. 如果它改变 `accounts` 读模型，在 `AccountProjection.on(...)` 中增加相应分支。
+6. 添加测试。`ExampleEventRegistrationTest` 会扫描包中实现 `DomainEvent` 的事件类并检查注册情况。
 
 示例：
 
 ```java
-public record AccountFrozen(Instant frozenAt) implements AccountEvent {
+public record AccountFrozen(Instant frozenAt) implements DomainEvent {
     public static final EventType EVENT_TYPE = EventType.of("account.frozen");
 
     @Override
@@ -413,7 +414,7 @@ public record AccountFrozen(Instant frozenAt) implements AccountEvent {
 完整步骤如下：
 
 1. **新状态**：在 `DebitHoldStatus` 中增加枚举值，例如 `EXPIRED`。
-2. **新事件**：在 `src/main/java/dev/example/account/debithold/` 新增 record，实现 `DebitHoldEvent`，加入 `DebitHoldEvent.java` 的 `permits` 列表，并声明 `EVENT_TYPE`。
+2. **新事件**：在 `src/main/java/dev/example/account/debithold/` 新增 record，实现 `DomainEvent`，并声明 `EVENT_TYPE`。
 3. **注册事件**：在 `EventSourcingConfiguration.eventRegistry()` 中注册。
 4. **声明迁移**：在 `DebitHold.TRANSITIONS` 中添加边：
 
@@ -430,7 +431,7 @@ public record AccountFrozen(Instant frozenAt) implements AccountEvent {
 
 ### 9.3 新增一个聚合
 
-1. 定义事件 record，并放入该聚合的 sealed event interface。
+1. 定义事件 record，实现 `DomainEvent`，放入该聚合的 package。
 2. 在 `EventSourcingConfiguration.eventRegistry()` 注册事件。
 3. 编写聚合类，实现 `EventSourcedAggregate` 接口，提供 `state()` 和 `apply(...)`；需要状态约束时再实现 `StateMachine`。在构造函数中创建 `new AggregateState(aggregateId, TYPE, clock)`。
 4. 提供创建方法（如 `open(...)`）和用于重放的工厂方法（如 `rehydrate(...)`）。

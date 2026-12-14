@@ -1,12 +1,13 @@
 package dev.example.account.debithold;
 
+import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventType;
 
 import java.math.BigDecimal;
 import java.util.Objects;
 import java.util.UUID;
 
-public record DebitHoldCreated(UUID accountId, BigDecimal amount) implements DebitHoldEvent {
+public record DebitHoldCreated(UUID accountId, BigDecimal amount) implements DomainEvent {
 
     public static final EventType EVENT_TYPE = EventType.of("debit_hold.created");
 

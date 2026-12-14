@@ -1,8 +1,9 @@
 package dev.example.account.debithold;
 
+import dev.example.eventsourcing.DomainEvent;
 import dev.example.eventsourcing.EventType;
 
-public record DebitHoldReleased() implements DebitHoldEvent {
+public record DebitHoldReleased() implements DomainEvent {
 
     public static final EventType EVENT_TYPE = EventType.of("debit_hold.released");
 
